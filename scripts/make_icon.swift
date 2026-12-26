@@ -109,8 +109,8 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     let ox = bgRect.minX, oy = bgRect.minY
     func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * w, y: oy + y * w) }
 
-    let p1 = P(0.70, 0.74)   // 柄顶端（缩短）
-    let p2 = P(0.48, 0.48)   // 柄底端（接刷头，往中心靠）
+    let p1 = P(0.70, 0.80)   // 柄顶端（上移）
+    let p2 = P(0.48, 0.54)   // 柄底端（接刷头，整体上移）
     let dir = CGVector(dx: p2.x - p1.x, dy: p2.y - p1.y)
     let len = sqrt(dir.dx * dir.dx + dir.dy * dir.dy)
     let d = CGVector(dx: dir.dx / len, dy: dir.dy / len)          // 扫帚方向（左下）
