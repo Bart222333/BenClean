@@ -77,6 +77,7 @@ private final class SidebarItemView: NSView {
 final class MainWindowController: NSWindowController {
     private let junkVC = JunkViewController()
     private let uninstallerVC = UninstallerViewController()
+    private let updateVC = SoftwareUpdateViewController()
     private let contentContainer = NSView()
     private var sidebarItems: [SidebarItemView] = []
     private var currentModule = -1
@@ -121,12 +122,13 @@ final class MainWindowController: NSWindowController {
 
         let itemClean = SidebarItemView(index: 0, title: "垃圾清理", symbolName: "sparkles")
         let itemUninstall = SidebarItemView(index: 1, title: "卸载软件", symbolName: "trash")
-        for item in [itemClean, itemUninstall] {
+        let itemUpdate = SidebarItemView(index: 2, title: "软件更新", symbolName: "arrow.triangle.2.circlepath")
+        for item in [itemClean, itemUninstall, itemUpdate] {
             item.translatesAutoresizingMaskIntoConstraints = false
             item.onClick = { [weak self] idx in self?.selectModule(idx) }
             content.addSubview(item)
         }
-        sidebarItems = [itemClean, itemUninstall]
+        sidebarItems = [itemClean, itemUninstall, itemUpdate]
 
         NSLayoutConstraint.activate([
             sidebarBG.topAnchor.constraint(equalTo: content.topAnchor),
@@ -145,6 +147,10 @@ final class MainWindowController: NSWindowController {
             itemUninstall.leadingAnchor.constraint(equalTo: sidebarBG.leadingAnchor, constant: 10),
             itemUninstall.trailingAnchor.constraint(equalTo: sidebarBG.trailingAnchor, constant: -10),
 
+            itemUpdate.topAnchor.constraint(equalTo: itemUninstall.bottomAnchor, constant: 4),
+            itemUpdate.leadingAnchor.constraint(equalTo: sidebarBG.leadingAnchor, constant: 10),
+            itemUpdate.trailingAnchor.constraint(equalTo: sidebarBG.trailingAnchor, constant: -10),
+
             contentContainer.topAnchor.constraint(equalTo: content.topAnchor),
             contentContainer.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             contentContainer.leadingAnchor.constraint(equalTo: sidebarBG.trailingAnchor),
@@ -157,7 +163,12 @@ final class MainWindowController: NSWindowController {
         currentModule = index
         for (i, item) in sidebarItems.enumerated() { item.setSelected(i == index) }
 
-        let vc: NSViewController = (index == 0) ? junkVC : uninstallerVC
+        let vc: NSViewController
+        switch index {
+        case 0: vc = junkVC
+        case 1: vc = uninstallerVC
+        default: vc = updateVC
+        }
         contentContainer.subviews.forEach { $0.removeFromSuperview() }
         vc.view.translatesAutoresizingMaskIntoConstraints = false
         contentContainer.addSubview(vc.view)

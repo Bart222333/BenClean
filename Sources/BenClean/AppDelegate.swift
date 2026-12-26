@@ -22,6 +22,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wc.showWindow(nil)
         wc.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+
+        // 启动后静默检查更新（24 小时节流），发现新版本才弹窗
+        UpdateChecker.shared.checkInBackgroundIfNeeded { [weak self] release in
+            self?.showNewVersionAlert(release)
+        }
+    }
+
+    private func showNewVersionAlert(_ release: UpdateChecker.AppRelease) {
+        let alert = NSAlert()
+        alert.messageText = "发现新版本 BenClean \(release.version) (\(release.build ?? 0))"
+        var msg = release.notes ?? ""
+        if let d = release.release_date { msg += "\n发布日期：\(d)" }
+        alert.informativeText = msg
+        alert.addButton(withTitle: "前往下载")
+        alert.addButton(withTitle: "稍后")
+        if alert.runModal() == .alertFirstButtonReturn,
+           let urlStr = release.download_url, let url = URL(string: urlStr) {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
