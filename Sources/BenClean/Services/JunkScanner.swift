@@ -144,15 +144,26 @@ final class JunkScanner {
     private func scanXcode() -> [JunkItem] {
         let home = fm.homeDirectoryForCurrentUser
         let dev = home.appendingPathComponent("Library/Developer", isDirectory: true)
+        // 名称变体都要覆盖：真实目录是 "iOS DeviceSupport"（DeviceSupport 连写），
+        // 旧版 Xcode 才是 "iOS Device Support" 三词写法
         var candidates: [(String, URL)] = [
             ("DerivedData", dev.appendingPathComponent("Xcode/DerivedData")),
             ("Archives", dev.appendingPathComponent("Xcode/Archives")),
-            ("iOS Device Support", dev.appendingPathComponent("Xcode/iOS Device Support")),
-            ("watchOS Device Support", dev.appendingPathComponent("Xcode/watchOS Device Support")),
-            ("CoreSimulator Caches", dev.appendingPathComponent("CoreSimulator/Caches"))
+            ("iOS 设备支持", dev.appendingPathComponent("Xcode/iOS Device Support")),
+            ("iOS 设备支持", dev.appendingPathComponent("Xcode/iOS DeviceSupport")),
+            ("watchOS 设备支持", dev.appendingPathComponent("Xcode/watchOS Device Support")),
+            ("watchOS 设备支持", dev.appendingPathComponent("Xcode/watchOS DeviceSupport")),
+            ("模拟器缓存", dev.appendingPathComponent("CoreSimulator/Caches")),
+            ("模拟器设备数据", dev.appendingPathComponent("CoreSimulator/Devices")),
+            ("Xcode 下载缓存", dev.appendingPathComponent("DVTDownloads")),
+            ("CoreDevice 数据", dev.appendingPathComponent("CoreDevice"))
         ]
         var out: [JunkItem] = []
-        for (name, url) in candidates where fm.fileExists(atPath: url.path) {
+        var seenPaths = Set<String>()
+        for (name, url) in candidates {
+            let std = url.standardizedFileURL.path
+            guard fm.fileExists(atPath: url.path), !seenPaths.contains(std) else { continue }
+            seenPaths.insert(std)
             out.append(JunkItem(url: url, category: .xcode, name: name,
                                 size: SizeUtil.sizeOf(url), isDirectory: true))
         }

@@ -109,8 +109,8 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     let ox = bgRect.minX, oy = bgRect.minY
     func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * w, y: oy + y * w) }
 
-    let p1 = P(0.72, 0.76)   // 柄顶端
-    let p2 = P(0.47, 0.50)   // 柄底端（接刷头）
+    let p1 = P(0.78, 0.82)   // 柄顶端
+    let p2 = P(0.44, 0.46)   // 柄底端（接刷头）
     let dir = CGVector(dx: p2.x - p1.x, dy: p2.y - p1.y)
     let len = sqrt(dir.dx * dir.dx + dir.dy * dir.dy)
     let d = CGVector(dx: dir.dx / len, dy: dir.dy / len)          // 扫帚方向（左下）
@@ -121,14 +121,14 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     let handle = NSBezierPath()
     handle.move(to: p1)
     handle.line(to: p2)
-    handle.lineWidth = w * 0.055
+    handle.lineWidth = w * 0.070
     handle.lineCapStyle = .round
     handle.stroke()
 
     // 刷头：梯形（短边接柄，长边朝左下）+ 独立刷毛
-    let halfShort = w * 0.068
-    let halfLong = w * 0.112
-    let headDepth = w * 0.125
+    let halfShort = w * 0.085
+    let halfLong = w * 0.140
+    let headDepth = w * 0.160
     let q1 = CGPoint(x: p2.x + perp.dx * halfShort, y: p2.y + perp.dy * halfShort)
     let q2 = CGPoint(x: p2.x - perp.dx * halfShort, y: p2.y - perp.dy * halfShort)
     let baseX = p2.x + d.dx * headDepth, baseY = p2.y + d.dy * headDepth
@@ -152,8 +152,8 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
         let sy = r1.y + (r2.y - r1.y) * t
         let bristle = NSBezierPath()
         bristle.move(to: CGPoint(x: sx, y: sy))
-        bristle.line(to: CGPoint(x: sx + d.dx * w * 0.062, y: sy + d.dy * w * 0.062))
-        bristle.lineWidth = w * 0.024
+        bristle.line(to: CGPoint(x: sx + d.dx * w * 0.080, y: sy + d.dy * w * 0.080))
+        bristle.lineWidth = w * 0.030
         bristle.lineCapStyle = .round
         bristle.stroke()
     }
