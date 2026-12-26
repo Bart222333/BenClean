@@ -125,10 +125,10 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     handle.lineCapStyle = .round
     handle.stroke()
 
-    // 刷头：梯形（短边接柄，长边朝左下）
-    let halfShort = w * 0.085
-    let halfLong = w * 0.150
-    let headDepth = w * 0.155
+    // 刷头：梯形（短边接柄，长边朝左下）+ 独立刷毛
+    let halfShort = w * 0.068
+    let halfLong = w * 0.112
+    let headDepth = w * 0.125
     let q1 = CGPoint(x: p2.x + perp.dx * halfShort, y: p2.y + perp.dy * halfShort)
     let q2 = CGPoint(x: p2.x - perp.dx * halfShort, y: p2.y - perp.dy * halfShort)
     let baseX = p2.x + d.dx * headDepth, baseY = p2.y + d.dy * headDepth
@@ -137,28 +137,33 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     let head = NSBezierPath()
     head.move(to: q1)
     head.line(to: r1)
-    // 底边做三个锯齿（刷毛感）
-    let teeth = 3
-    for i in 0..<teeth {
-        let t0 = CGFloat(i) / CGFloat(teeth)
-        let t1 = CGFloat(i + 1) / CGFloat(teeth)
-        let a = CGPoint(x: r1.x + (r2.x - r1.x) * t0, y: r1.y + (r2.y - r1.y) * t0)
-        let b = CGPoint(x: r1.x + (r2.x - r1.x) * t1, y: r1.y + (r2.y - r1.y) * t1)
-        let mid = CGPoint(x: (a.x + b.x) / 2 + d.dx * w * 0.028, y: (a.y + b.y) / 2 + d.dy * w * 0.028)
-        head.line(to: mid)
-        head.line(to: b)
-    }
+    head.line(to: r2)
     head.line(to: q2)
     head.close()
     NSColor.white.withAlphaComponent(0.96).setFill()
     head.fill()
 
+    // 刷毛：长边外伸的圆头细线
+    NSColor.white.withAlphaComponent(0.9).setStroke()
+    let bristles = 5
+    for i in 0..<bristles {
+        let t = 0.12 + 0.76 * CGFloat(i) / CGFloat(bristles - 1)
+        let sx = r1.x + (r2.x - r1.x) * t
+        let sy = r1.y + (r2.y - r1.y) * t
+        let bristle = NSBezierPath()
+        bristle.move(to: CGPoint(x: sx, y: sy))
+        bristle.line(to: CGPoint(x: sx + d.dx * w * 0.062, y: sy + d.dy * w * 0.062))
+        bristle.lineWidth = w * 0.024
+        bristle.lineCapStyle = .round
+        bristle.stroke()
+    }
+
     // 刷头与柄连接处的小箍
-    NSColor.white.withAlphaComponent(0.55).setStroke()
+    NSColor.white.withAlphaComponent(0.5).setStroke()
     let band = NSBezierPath()
-    band.move(to: CGPoint(x: p2.x + perp.dx * halfShort * 0.55, y: p2.y + perp.dy * halfShort * 0.55))
-    band.line(to: CGPoint(x: p2.x - perp.dx * halfShort * 0.55, y: p2.y - perp.dy * halfShort * 0.55))
-    band.lineWidth = w * 0.02
+    band.move(to: CGPoint(x: p2.x + perp.dx * halfShort * 0.6, y: p2.y + perp.dy * halfShort * 0.6))
+    band.line(to: CGPoint(x: p2.x - perp.dx * halfShort * 0.6, y: p2.y - perp.dy * halfShort * 0.6))
+    band.lineWidth = w * 0.018
     band.lineCapStyle = .round
     band.stroke()
 

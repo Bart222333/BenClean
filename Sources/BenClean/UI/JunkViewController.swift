@@ -236,6 +236,8 @@ final class JunkViewController: NSViewController {
             self.rescanButton.isEnabled = true
             self.statusProgress.stopAnimation(nil)
             self.updateFooter()
+            NSLog("BENGCLEAN clean-completion deleted=%d failed=%d usedAdmin=%d",
+                  outcome.deleted.count, outcome.failed.count, outcome.usedAdmin ? 1 : 0)
 
             let alert = NSAlert()
             if outcome.failed.isEmpty {
@@ -248,7 +250,8 @@ final class JunkViewController: NSViewController {
                 alert.informativeText = "成功 \(outcome.deleted.count) 项（释放 \(Theme.formatBytes(freed))），失败 \(outcome.failed.count) 项。\n请确保退出所有相关的应用程序，然后重试。"
             }
             alert.addButton(withTitle: "好")
-            alert.runModal()
+            let resp = alert.runModal()
+            NSLog("BENGCLEAN clean-alert-returned resp=%ld", resp.rawValue)
         }
     }
 
