@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 /// 轻量级更新检查器：读取公开的 app-updates 清单（versions.json），源码仓库可保持私有。
-/// 与 LaunchOS/BENTV 等家族成员同一机制：推送 versions.json 即发版。
+/// 采用语义化数值版本比较（杜绝本地新版被误判为需降级），且仅在请求成功解析后写入 24h 节流时间戳。
 final class UpdateChecker {
     static let shared = UpdateChecker()
 
@@ -26,7 +26,7 @@ final class UpdateChecker {
     private(set) var latest: AppRelease?
     private(set) var lastCheckDate: Date?
     private(set) var lastCheckError: String?
-    private var isChecking = false
+    private(set) var isChecking = false
 
     var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
@@ -37,17 +37,21 @@ final class UpdateChecker {
         return Int(raw) ?? 0
     }
 
-    /// 清单版本比本地新才算有更新
+    /// 清单版本严格高于本地版本才算有更新
     var hasUpdate: Bool {
         guard let l = latest else { return false }
-        if l.version != currentVersion { return true }
-        return (l.build ?? 0) > currentBuild
+        return Self.isReleaseNewer(
+            remoteVersion: l.version,
+            remoteBuild: l.build ?? 0,
+            localVersion: currentVersion,
+            localBuild: currentBuild
+        )
     }
 
-    /// 启动时静默检查（每 24 小时最多一次，仅发现新版本时提示）
+    /// 启动时静默检查（每 24 小时最多一次，断网失败不计入节流冷却）
     func checkInBackgroundIfNeeded(onNewVersion: ((AppRelease) -> Void)? = nil) {
         let last = UserDefaults.standard.double(forKey: lastCheckKey)
-        if Date().timeIntervalSince1970 - last < autoCheckInterval { return }
+        if last > 0, Date().timeIntervalSince1970 - last < autoCheckInterval { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
             self?.check(interactive: false, onNewVersion: onNewVersion)
         }
@@ -63,29 +67,37 @@ final class UpdateChecker {
         var req = URLRequest(url: manifestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.setValue("BenClean/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, error in
+        URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isChecking = false
-                self.lastCheckDate = Date()
-                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: self.lastCheckKey)
+                let now = Date()
+                self.lastCheckDate = now
 
                 if let error {
                     self.lastCheckError = error.localizedDescription
-                    self.latest = nil
                     completion?(error.localizedDescription)
                     return
                 }
-                self.lastCheckError = nil
-                guard let data,
-                      let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else {
-                    self.latest = nil
-                    completion?("清单解析失败")
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    let msg = "服务器返回 HTTP \(http.statusCode)"
+                    self.lastCheckError = msg
+                    completion?(msg)
                     return
                 }
+                guard let data,
+                      let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else {
+                    self.lastCheckError = "更新清单解析失败"
+                    completion?("更新清单解析失败")
+                    return
+                }
+
+                // 仅在网络与解析均成功后才记录 24h 节流时间戳，防止开机未联网锁死一整天
+                UserDefaults.standard.set(now.timeIntervalSince1970, forKey: self.lastCheckKey)
+                self.lastCheckError = nil
                 self.latest = manifest.apps[self.appKey]
 
-                if let release = self.latest, self.isNewer(release), let onNewVersion {
+                if let release = self.latest, self.hasUpdate, let onNewVersion {
                     onNewVersion(release)
                 }
                 completion?(nil)
@@ -93,8 +105,31 @@ final class UpdateChecker {
         }.resume()
     }
 
-    private func isNewer(_ release: AppRelease) -> Bool {
-        if release.version != currentVersion { return true }
-        return (release.build ?? 0) > currentBuild
+    /// 语义化数值版本比较（支持带 v 前缀与不等长段数如 1.2 vs 1.2.0）
+    static func isReleaseNewer(remoteVersion: String,
+                               remoteBuild: Int,
+                               localVersion: String,
+                               localBuild: Int) -> Bool {
+        func normalize(_ v: String) -> [Int] {
+            var s = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if s.hasPrefix("v") || s.hasPrefix("V") { s.removeFirst() }
+            // 截掉可能的预发布后缀（如 -beta）取主数字段
+            let core = s.split(separator: "-", maxSplits: 1).first.map(String.init) ?? s
+            var parts = core.split(separator: ".").map { Int($0) ?? 0 }
+            while parts.count > 1 && parts.last == 0 {
+                parts.removeLast()
+            }
+            return parts.isEmpty ? [0] : parts
+        }
+
+        let rParts = normalize(remoteVersion)
+        let lParts = normalize(localVersion)
+        let maxCount = max(rParts.count, lParts.count)
+        for i in 0..<maxCount {
+            let rv = i < rParts.count ? rParts[i] : 0
+            let lv = i < lParts.count ? lParts[i] : 0
+            if rv != lv { return rv > lv }
+        }
+        return remoteBuild > localBuild
     }
 }

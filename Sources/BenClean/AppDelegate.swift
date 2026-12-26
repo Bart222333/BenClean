@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let bundleID = Bundle.main.bundleIdentifier ?? "local.bart222.BenClean"
         if let existing = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
             .first(where: { $0.processIdentifier != selfPID && !$0.isTerminated }) {
-            existing.activate(options: [.activateIgnoringOtherApps])
+            existing.activate()
             NSApp.terminate(nil)
             return
         }
@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowController = wc
         wc.showWindow(nil)
         wc.window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
 
         // 启动后静默检查更新（24 小时节流），发现新版本才弹窗
         UpdateChecker.shared.checkInBackgroundIfNeeded { [weak self] release in
@@ -41,6 +41,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            let urlStr = release.download_url, let url = URL(string: urlStr) {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let wc = mainWindowController, wc.isPerformingDestructiveTask {
+            return wc.confirmInterruptTask() ? .terminateNow : .terminateCancel
+        }
+        return .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -83,8 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(editMenuItem)
         let editMenu = NSMenu(title: "编辑")
         editMenuItem.submenu = editMenu
-        let undo = editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
-        _ = undo
+        _ = editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
         let redo = editMenu.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(.separator())

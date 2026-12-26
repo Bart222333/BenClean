@@ -1,15 +1,29 @@
+import Darwin
 import Foundation
 
 /// 垃圾扫描器：按分类后台扫描，进度回调到主线程。
-/// 分类与任务体系参考 CleanMyMac 5 的 SystemJunkScanning / TrashJunkScanning（见分析手记 §三）。
+/// 分类与任务体系参考 CleanMyMac 5 的 SystemJunkScanning / TrashJunkScanning（见分析手记 §三），
+/// 并强化本机安全边界：废纸篓跳过 SMB/NFS 等网络挂载卷（绝不触碰 NAS）且仅限当前 UID；
+/// Xcode 的 Archives 与模拟器整机 Devices 默认不勾选且清理时仅清空目录内部子项。
 final class JunkScanner {
     private let fm = FileManager.default
-    private var cancelled = false
+    private let lock = NSLock()
+    private var _cancelled = false
     private let scanQueue = DispatchQueue(label: "local.bart222.BenClean.junkscan", qos: .userInitiated)
 
-    func cancel() { cancelled = true }
+    private var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _cancelled
+    }
 
-    /// 本次扫描应包含的分类（Xcode 垃圾仅在检测到 Xcode 时出现）
+    func cancel() {
+        lock.lock()
+        _cancelled = true
+        lock.unlock()
+    }
+
+    /// 本次扫描应包含的分类（Xcode 垃圾仅在检测到 Xcode 或 Developer 目录存在时出现）
     func activeCategories() -> [JunkCategoryID] {
         var cats: [JunkCategoryID] = [.systemCaches, .logs, .trash]
         if hasXcode() { cats.append(.xcode) }
@@ -19,25 +33,24 @@ final class JunkScanner {
 
     private func hasXcode() -> Bool {
         if fm.fileExists(atPath: "/Applications/Xcode.app") { return true }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
-        p.arguments = ["-p"]
-        p.standardOutput = Pipe()
-        p.standardError = Pipe()
-        do { try p.run(); p.waitUntilExit() } catch { return false }
-        return p.terminationStatus == 0
+        let devXcode = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Developer/Xcode")
+        if fm.fileExists(atPath: devXcode.path) { return true }
+        return false
     }
 
     /// 全量扫描；onProgress/onFinished 均在主线程回调
     func scan(onProgress: @escaping (JunkScanProgress) -> Void,
               onFinished: @escaping ([JunkGroup]) -> Void) {
-        cancelled = false
+        lock.lock()
+        _cancelled = false
+        lock.unlock()
+
         scanQueue.async { [weak self] in
             guard let self else { return }
             let cats = self.activeCategories()
             var groups: [JunkGroup] = []
             for (i, cat) in cats.enumerated() {
-                if self.cancelled { break }
+                if self.isCancelled { break }
                 DispatchQueue.main.async {
                     onProgress(JunkScanProgress(category: cat, categoryIndex: i,
                                                 totalCategories: cats.count, foundItems: 0))
@@ -63,33 +76,53 @@ final class JunkScanner {
 
     // ===== 各分类扫描 =====
 
-    /// 顶层目录条目 → JunkItem 列表（含递归大小）
-    private func items(in dir: URL, category: JunkCategoryID,
-                       skipNames: Set<String> = [], suffixFilter: ((String) -> Bool)? = nil) -> [JunkItem] {
-        guard let entries = try? fm.contentsOfDirectory(at: dir,
-                        includingPropertiesForKeys: [.isDirectoryKey],
-                        options: [.skipsHiddenFiles]) else { return [] }
+    private static let metadataSkipNames: Set<String> = [".DS_Store", ".localized"]
+
+    /// 顶层目录条目 → JunkItem 列表（含递归物理大小）
+    private func items(in dir: URL,
+                       category: JunkCategoryID,
+                       includeHidden: Bool = false,
+                       skipNames: Set<String> = [],
+                       suffixFilter: ((String) -> Bool)? = nil) -> [JunkItem] {
+        let opts: FileManager.DirectoryEnumerationOptions = includeHidden ? [] : [.skipsHiddenFiles]
+        guard let entries = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: opts
+        ) else { return [] }
+
         var out: [JunkItem] = []
         for e in entries {
+            if isCancelled { break }
             let name = e.lastPathComponent
-            if skipNames.contains(name) { continue }
+            if Self.metadataSkipNames.contains(name) || skipNames.contains(name) { continue }
             if let f = suffixFilter, !f(name) { continue }
             let isDir = (try? e.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            let size = SizeUtil.sizeOf(e)
             out.append(JunkItem(url: e, category: category, name: name,
-                                size: SizeUtil.sizeOf(e), isDirectory: isDir))
+                                size: size, isDirectory: isDir))
         }
-        return out
+        return out.sorted { $0.size > $1.size }
     }
 
     private func scanCaches() -> [JunkItem] {
         let home = fm.homeDirectoryForCurrentUser
         let selfID = Bundle.main.bundleIdentifier ?? "local.bart222.BenClean"
+        // CloudKit / FamilyCircle 等系统同步元数据缓存由系统强保护且清完即重建，默认跳过减少无意义报错
+        let protectedCaches: Set<String> = [
+            selfID,
+            "CloudKit",
+            "FamilyCircle",
+            "com.apple.HomeKit",
+            "com.apple.Safari",
+            "com.apple.LaunchServices.dv"
+        ]
         var out: [JunkItem] = []
         out += items(in: home.appendingPathComponent("Library/Caches"),
-                     category: .systemCaches, skipNames: [selfID])
+                     category: .systemCaches, skipNames: protectedCaches)
         out += items(in: URL(fileURLWithPath: "/Library/Caches"),
-                     category: .systemCaches, skipNames: [selfID])
-        return out
+                     category: .systemCaches, skipNames: protectedCaches)
+        return out.sorted { $0.size > $1.size }
     }
 
     private func scanLogs() -> [JunkItem] {
@@ -97,77 +130,149 @@ final class JunkScanner {
         var out: [JunkItem] = []
         out += items(in: home.appendingPathComponent("Library/Logs"), category: .logs)
         out += items(in: URL(fileURLWithPath: "/Library/Logs"), category: .logs)
-        return out
+        return out.sorted { $0.size > $1.size }
     }
 
     private func scanTrash() -> [JunkItem] {
         let home = fm.homeDirectoryForCurrentUser
+        let currentUID = String(getuid())
         var seen = Set<String>()
         var out: [JunkItem] = []
 
         func collect(_ dir: URL, label: String?) {
-            guard let entries = try? fm.contentsOfDirectory(at: dir,
-                            includingPropertiesForKeys: [.isDirectoryKey],
-                            options: [.skipsHiddenFiles]) else { return }
+            // 不使用 .skipsHiddenFiles，确保被拖入废纸篓的 .env / .git 等隐藏文件也能被扫出并清空
+            guard let entries = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: []
+            ) else { return }
             for e in entries {
-                let std = e.standardizedFileURL.resolvingSymlinksInPath().path
+                if isCancelled { break }
+                let rawName = e.lastPathComponent
+                if Self.metadataSkipNames.contains(rawName) { continue }
+                // 注意不可对符号链接调 resolvingSymlinksInPath，否则会追踪到废纸篓外的原目标
+                let std = e.standardizedFileURL.path
                 if seen.contains(std) { continue }
                 seen.insert(std)
-                let name = label == nil ? e.lastPathComponent : "\(label!) · \(e.lastPathComponent)"
+                let displayName = label == nil ? rawName : "\(label!) · \(rawName)"
                 let isDir = (try? e.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
-                out.append(JunkItem(url: e, category: .trash, name: name,
+                out.append(JunkItem(url: e, category: .trash, name: displayName,
                                     size: SizeUtil.sizeOf(e), isDirectory: isDir))
             }
         }
 
         collect(home.appendingPathComponent(".Trash"), label: nil)
-        // 各挂载卷的 .Trashes/<uid>/
+
+        // 仅扫描本机物理挂载的可写非根卷下「当前用户 UID」的 .Trashes/<uid>，
+        // 严格过滤掉 SMB/NFS/AFP 网络卷（如 QNAP NAS）与只读挂载的 DMG 镜像
         let volumes = URL(fileURLWithPath: "/Volumes", isDirectory: true)
-        if let vols = try? fm.contentsOfDirectory(at: volumes,
-                         includingPropertiesForKeys: [.isDirectoryKey],
-                         options: [.skipsHiddenFiles]) {
+        let volKeys: Set<URLResourceKey> = [
+            .volumeIsLocalKey,
+            .volumeIsReadOnlyKey,
+            .volumeIsRootFileSystemKey,
+            .volumeURLForRemountingKey,
+            .isSymbolicLinkKey
+        ]
+        if let vols = try? fm.contentsOfDirectory(
+            at: volumes,
+            includingPropertiesForKeys: Array(volKeys),
+            options: [.skipsHiddenFiles]
+        ) {
             for v in vols {
-                let trashes = v.appendingPathComponent(".Trashes", isDirectory: true)
-                guard fm.fileExists(atPath: trashes.path) else { continue }
-                if let uids = try? fm.contentsOfDirectory(at: trashes,
-                     includingPropertiesForKeys: [.isDirectoryKey],
-                     options: [.skipsHiddenFiles]) {
-                    for uid in uids {
-                        collect(uid, label: v.lastPathComponent)
-                    }
+                guard let vals = try? v.resourceValues(forKeys: volKeys) else { continue }
+                if vals.isSymbolicLink == true { continue }
+                guard vals.volumeIsLocal == true,
+                      vals.volumeIsReadOnly != true,
+                      vals.volumeIsRootFileSystem != true else { continue }
+                // 双重保险：存在远程重挂载 URL（smb://, nfs://, afp:// 等）一律跳过
+                if vals.volumeURLForRemounting != nil { continue }
+                // 跳过 Time Machine 备份卷，绝不触碰备份盘文件
+                if fm.fileExists(atPath: v.appendingPathComponent("Backups.backupdb").path) ||
+                   fm.fileExists(atPath: v.appendingPathComponent(".com.apple.timemachine.donotpresent").path) ||
+                   v.lastPathComponent.contains("备份") ||
+                   v.lastPathComponent.lowercased().contains("timemachine") {
+                    continue
                 }
+
+                let userTrash = v.appendingPathComponent(".Trashes/\(currentUID)", isDirectory: true)
+                guard fm.fileExists(atPath: userTrash.path) else { continue }
+                collect(userTrash, label: v.lastPathComponent)
             }
         }
-        return out
+        return out.sorted { $0.size > $1.size }
     }
 
     private func scanXcode() -> [JunkItem] {
         let home = fm.homeDirectoryForCurrentUser
         let dev = home.appendingPathComponent("Library/Developer", isDirectory: true)
-        // 名称变体都要覆盖：真实目录是 "iOS DeviceSupport"（DeviceSupport 连写），
-        // 旧版 Xcode 才是 "iOS Device Support" 三词写法
-        var candidates: [(String, URL)] = [
-            ("DerivedData", dev.appendingPathComponent("Xcode/DerivedData")),
-            ("Archives", dev.appendingPathComponent("Xcode/Archives")),
-            ("iOS 设备支持", dev.appendingPathComponent("Xcode/iOS Device Support")),
-            ("iOS 设备支持", dev.appendingPathComponent("Xcode/iOS DeviceSupport")),
-            ("watchOS 设备支持", dev.appendingPathComponent("Xcode/watchOS Device Support")),
-            ("watchOS 设备支持", dev.appendingPathComponent("Xcode/watchOS DeviceSupport")),
-            ("模拟器缓存", dev.appendingPathComponent("CoreSimulator/Caches")),
-            ("模拟器设备数据", dev.appendingPathComponent("CoreSimulator/Devices")),
-            ("Xcode 下载缓存", dev.appendingPathComponent("DVTDownloads")),
-            ("CoreDevice 数据", dev.appendingPathComponent("CoreDevice"))
+
+        struct XcodeCandidate {
+            let name: String
+            let url: URL
+            let defaultSelected: Bool
+            let cautionNote: String?
+        }
+
+        let candidates: [XcodeCandidate] = [
+            XcodeCandidate(name: "DerivedData（编译中间产物）",
+                           url: dev.appendingPathComponent("Xcode/DerivedData"),
+                           defaultSelected: true, cautionNote: nil),
+            XcodeCandidate(name: "Archives（历史发版归档与 dSYM）",
+                           url: dev.appendingPathComponent("Xcode/Archives"),
+                           defaultSelected: false, cautionNote: "含发版归档，谨慎勾选"),
+            XcodeCandidate(name: "iOS 设备支持符号",
+                           url: dev.appendingPathComponent("Xcode/iOS Device Support"),
+                           defaultSelected: true, cautionNote: nil),
+            XcodeCandidate(name: "iOS 设备支持符号",
+                           url: dev.appendingPathComponent("Xcode/iOS DeviceSupport"),
+                           defaultSelected: true, cautionNote: nil),
+            XcodeCandidate(name: "watchOS 设备支持符号",
+                           url: dev.appendingPathComponent("Xcode/watchOS Device Support"),
+                           defaultSelected: true, cautionNote: nil),
+            XcodeCandidate(name: "watchOS 设备支持符号",
+                           url: dev.appendingPathComponent("Xcode/watchOS DeviceSupport"),
+                           defaultSelected: true, cautionNote: nil),
+            XcodeCandidate(name: "模拟器运行时缓存",
+                           url: dev.appendingPathComponent("CoreSimulator/Caches"),
+                           defaultSelected: true, cautionNote: nil),
+            XcodeCandidate(name: "模拟器设备整机数据",
+                           url: dev.appendingPathComponent("CoreSimulator/Devices"),
+                           defaultSelected: false, cautionNote: "会清空全部模拟器实例"),
+            XcodeCandidate(name: "Xcode 下载组件缓存",
+                           url: dev.appendingPathComponent("DVTDownloads"),
+                           defaultSelected: true, cautionNote: nil),
+            XcodeCandidate(name: "CoreDevice 调试缓存",
+                           url: dev.appendingPathComponent("CoreDevice"),
+                           defaultSelected: true, cautionNote: nil)
         ]
+
         var out: [JunkItem] = []
         var seenPaths = Set<String>()
-        for (name, url) in candidates {
-            let std = url.standardizedFileURL.path
-            guard fm.fileExists(atPath: url.path), !seenPaths.contains(std) else { continue }
+        for c in candidates {
+            if isCancelled { break }
+            let std = c.url.standardizedFileURL.path
+            guard fm.fileExists(atPath: c.url.path), !seenPaths.contains(std) else { continue }
+            // 容器目录若已经为空（无非元数据子文件），不列入垃圾列表，避免清理后重扫反复出现 0 KB 空壳
+            let children = (try? fm.contentsOfDirectory(at: c.url, includingPropertiesForKeys: nil, options: []))?
+                .filter { !Self.metadataSkipNames.contains($0.lastPathComponent) } ?? []
+            guard !children.isEmpty else { continue }
+
+            let size = SizeUtil.sizeOf(c.url)
+            guard size > 0 else { continue }
+
             seenPaths.insert(std)
-            out.append(JunkItem(url: url, category: .xcode, name: name,
-                                size: SizeUtil.sizeOf(url), isDirectory: true))
+            out.append(JunkItem(
+                url: c.url,
+                category: .xcode,
+                name: c.name,
+                size: size,
+                isDirectory: true,
+                isSelected: c.defaultSelected,
+                cleanContentsOnly: true,
+                cautionNote: c.cautionNote
+            ))
         }
-        return out
+        return out.sorted { $0.size > $1.size }
     }
 
     private func scanInstallers() -> [JunkItem] {

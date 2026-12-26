@@ -2,7 +2,6 @@ import AppKit
 import Darwin
 
 /// 应用列表行选择：与侧边栏选中态一致的绿色底 + 白色文字（替代系统蓝）。
-/// 新 SDK 的 NSTableRowView 注册 API 有变，改由 delegate 在选中态变化时直接给 cell 上色。
 enum RowTextColors {
     /// 选中 → 绿底白字；取消 → 恢复常规层级色
     static func apply(_ cell: NSView, selected: Bool) {
@@ -25,8 +24,7 @@ enum RowTextColors {
     }
 }
 
-/// 卸载软件页：应用列表 + 残留文件查找 + 卸载。
-/// 功能范围对应 CleanMyMac「卸载程序」模块（去掉 App 更新子项），见分析手记 §六。
+/// 卸载软件页：应用列表 + 分级残留文件查找（高置信度默认勾选 / 疑似关联默认不勾）+ 安全卸载（优先废纸篓 + launchctl bootout）。
 final class UninstallerViewController: NSViewController {
     private let library = AppLibrary.shared
     private let finder = LeftoverFinder()
@@ -39,6 +37,8 @@ final class UninstallerViewController: NSViewController {
     private var isLoadingApps = false
     private var isUninstalling = false
     private var searchQuery = ""
+
+    var isBusyWithUninstall: Bool { isUninstalling }
 
     // UI
     private let searchField = NSTextField()
@@ -99,6 +99,7 @@ final class UninstallerViewController: NSViewController {
         appsProgressLabel.translatesAutoresizingMaskIntoConstraints = false
         appsProgressLabel.font = NSFont.systemFont(ofSize: 11)
         appsProgressLabel.textColor = .secondaryLabelColor
+        appsProgressLabel.lineBreakMode = .byTruncatingTail
         appsProgressLabel.isHidden = true
         left.addSubview(appsProgressLabel)
 
@@ -129,6 +130,7 @@ final class UninstallerViewController: NSViewController {
             refreshButton.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -14),
             appsProgressLabel.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
             appsProgressLabel.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 16),
+            appsProgressLabel.trailingAnchor.constraint(lessThanOrEqualTo: left.trailingAnchor, constant: -16),
             appsScrollTop,
             appsScroll.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 14),
             appsScroll.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -14),
@@ -170,13 +172,14 @@ final class UninstallerViewController: NSViewController {
 
         leftoverTitle.translatesAutoresizingMaskIntoConstraints = false
         leftoverTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        leftoverTitle.stringValue = "残留文件"
+        leftoverTitle.stringValue = "关联与残留文件"
         detailView.addSubview(leftoverTitle)
 
         leftoverSummary.translatesAutoresizingMaskIntoConstraints = false
         leftoverSummary.font = NSFont.systemFont(ofSize: 12)
         leftoverSummary.textColor = .secondaryLabelColor
         leftoverSummary.alignment = .right
+        leftoverSummary.lineBreakMode = .byTruncatingTail
         detailView.addSubview(leftoverSummary)
 
         leftoverScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -256,6 +259,7 @@ final class UninstallerViewController: NSViewController {
             leftoverTitle.topAnchor.constraint(equalTo: sep.bottomAnchor, constant: 12),
             leftoverTitle.leadingAnchor.constraint(equalTo: detailView.leadingAnchor, constant: 16),
             leftoverSummary.centerYAnchor.constraint(equalTo: leftoverTitle.centerYAnchor),
+            leftoverSummary.leadingAnchor.constraint(greaterThanOrEqualTo: leftoverTitle.trailingAnchor, constant: 8),
             leftoverSummary.trailingAnchor.constraint(equalTo: detailView.trailingAnchor, constant: -16),
 
             leftoverScroll.topAnchor.constraint(equalTo: leftoverTitle.bottomAnchor, constant: 10),
@@ -287,13 +291,13 @@ final class UninstallerViewController: NSViewController {
     // ===== 应用列表加载 =====
 
     @objc private func refreshClicked() {
-        guard !isLoadingApps else { return }
+        guard !isUninstalling else { return }
         loadApps()
     }
 
     private func loadApps() {
         isLoadingApps = true
-        setAppsProgressVisible(true, text: "正在加载应用列表…")
+        setAppsProgressVisible(true, text: "正在扫描应用目录…")
         library.load(onApps: { [weak self] result in
             guard let self else { return }
             self.apps = result
@@ -353,6 +357,10 @@ final class UninstallerViewController: NSViewController {
     }
 
     private func updateAppRow(_ app: AppEntry) {
+        if currentApp === app {
+            if let icon = app.icon { detailIcon.image = icon }
+            detailInfo.stringValue = makeDetailInfoText(for: app)
+        }
         guard let row = filteredApps.firstIndex(where: { $0 === app }) else { return }
         guard let cell = appsTable.view(atColumn: 0, row: row, makeIfNecessary: false) else { return }
         if let iconView = cell.subview(withIdentifier: NSUserInterfaceItemIdentifier("appIcon")) as? NSImageView,
@@ -364,6 +372,13 @@ final class UninstallerViewController: NSViewController {
         }
     }
 
+    private func makeDetailInfoText(for app: AppEntry) -> String {
+        var info = "\(app.bundleID) · \(app.version)"
+        if let size = app.sizeBytes { info += " · \(Theme.formatBytes(size))" }
+        if app.isSystem { info += " · 系统自带" }
+        return info
+    }
+
     // ===== 残留文件 =====
 
     private func showDetail(for app: AppEntry) {
@@ -373,17 +388,14 @@ final class UninstallerViewController: NSViewController {
         updateEmptyState()
 
         detailIcon.image = app.icon ?? NSImage(named: NSImage.applicationIconName)
-        var info = "\(app.bundleID) · \(app.version)"
-        if let size = app.sizeBytes { info += " · \(Theme.formatBytes(size))" }
-        if app.isSystem { info += " · 系统自带" }
-        detailInfo.stringValue = info
+        detailInfo.stringValue = makeDetailInfoText(for: app)
         detailName.stringValue = app.displayName
 
         leftoverSummary.stringValue = ""
         leftoverScroll.isHidden = true
         leftoverBusy.isHidden = false
         uninstallButton.isEnabled = false
-        uninstallHint.stringValue = app.isSystem ? "系统自带应用，不可卸载" : "正在查找残留文件…"
+        uninstallHint.stringValue = app.isSystem ? "系统自带应用，不可卸载" : "正在查找关联与残留文件…"
 
         finder.findLeftovers(for: app) { [weak self] items in
             guard let self, self.currentApp === app else { return }
@@ -392,9 +404,14 @@ final class UninstallerViewController: NSViewController {
             self.leftoverBusy.isHidden = true
             self.leftoverScroll.isHidden = false
             self.uninstallButton.isEnabled = !app.isSystem && !self.isUninstalling
-            self.uninstallHint.stringValue = app.isSystem
-                ? "系统自带应用，不可卸载"
-                : "卸载时将一并删除勾选的残留文件"
+            let hasSuspect = items.contains { !$0.isHighConfidence }
+            if app.isSystem {
+                self.uninstallHint.stringValue = "系统自带应用，不可卸载"
+            } else if hasSuspect {
+                self.uninstallHint.stringValue = "橙色「疑似关联」项默认未勾，请核对后再选"
+            } else {
+                self.uninstallHint.stringValue = "默认移入废纸篓，一并清理勾选的残留文件"
+            }
             self.updateLeftoverSummary()
         }
     }
@@ -417,24 +434,44 @@ final class UninstallerViewController: NSViewController {
 
     @objc private func uninstallClicked() {
         guard let app = currentApp, !app.isSystem, !isUninstalling else { return }
+        let selectedLeftovers = leftoverItems.filter { $0.isSelected }
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID)
             .filter { !$0.isTerminated }
-        if running.isEmpty {
-            performUninstall(app)
+
+        if !running.isEmpty {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "「\(app.displayName)」正在运行"
+            alert.informativeText = "卸载前需要先退出该应用，随后将应用本体及已选的 \(selectedLeftovers.count) 项关联文件移入废纸篓（系统受保护目录项将请求管理员清理）。"
+            alert.addButton(withTitle: "退出并卸载")
+            alert.addButton(withTitle: "强制退出并卸载")
+            alert.addButton(withTitle: "取消")
+            let resp = alert.runModal()
+            switch resp {
+            case .alertFirstButtonReturn:
+                quitAndWait(app, force: false) { [weak self] in self?.performUninstall(app, preferTrash: true) }
+            case .alertSecondButtonReturn:
+                quitAndWait(app, force: true) { [weak self] in self?.performUninstall(app, preferTrash: true) }
+            default:
+                break
+            }
             return
         }
-        let alert = NSAlert()
-        alert.messageText = "「\(app.displayName)」正在运行"
-        alert.informativeText = "卸载前需要先退出该应用。"
-        alert.addButton(withTitle: "退出并卸载")
-        alert.addButton(withTitle: "强制退出并卸载")
-        alert.addButton(withTitle: "取消")
-        let resp = alert.runModal()
+
+        // 未运行应用卸载二次确认：默认优先移入废纸篓，可选彻底物理删除
+        let confirm = NSAlert()
+        confirm.alertStyle = .warning
+        confirm.messageText = "卸载「\(app.displayName)」？"
+        confirm.informativeText = "将卸载应用本体及已勾选的 \(selectedLeftovers.count) 项关联文件。\n默认优先移入废纸篓以便误删恢复；系统目录受保护项将请求管理员权限清理。"
+        confirm.addButton(withTitle: "移入废纸篓并卸载")
+        confirm.addButton(withTitle: "彻底删除")
+        confirm.addButton(withTitle: "取消")
+        let resp = confirm.runModal()
         switch resp {
         case .alertFirstButtonReturn:
-            quitAndWait(app, force: false) { [weak self] in self?.performUninstall(app) }
+            performUninstall(app, preferTrash: true)
         case .alertSecondButtonReturn:
-            quitAndWait(app, force: true) { [weak self] in self?.performUninstall(app) }
+            performUninstall(app, preferTrash: false)
         default:
             break
         }
@@ -456,7 +493,6 @@ final class UninstallerViewController: NSViewController {
                 .contains { !$0.isTerminated }
             if !alive || waited >= 3.0 {
                 if alive {
-                    // 超时未退 → 强制
                     for r in NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID)
                         .filter({ !$0.isTerminated }) { kill(r.processIdentifier, SIGKILL) }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: then)
@@ -471,46 +507,97 @@ final class UninstallerViewController: NSViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: poll)
     }
 
-    private func performUninstall(_ app: AppEntry) {
+    private func isLaunchJobPlist(_ url: URL) -> Bool {
+        let p = url.standardizedFileURL.path
+        guard p.lowercased().hasSuffix(".plist") else { return false }
+        return p.contains("/Library/LaunchAgents/") || p.contains("/Library/LaunchDaemons/")
+    }
+
+    private func performUninstall(_ app: AppEntry, preferTrash: Bool) {
         isUninstalling = true
         uninstallButton.isEnabled = false
+        refreshButton.isEnabled = false
         uninstallHint.stringValue = "正在卸载…"
 
-        let sizeByPath = Dictionary(uniqueKeysWithValues: leftoverItems.map {
-            ($0.url.standardizedFileURL.path, $0.size)
-        })
-        var targets: [URL] = [app.url]
-        targets += leftoverItems.filter { $0.isSelected }.map { $0.url }
+        let selectedLeftovers = leftoverItems.filter { $0.isSelected }
+        let leftoverSizeByPath = Dictionary(
+            selectedLeftovers.map { ($0.url.standardizedFileURL.path, $0.size) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let appStdPath = app.url.standardizedFileURL.path
+        let cachedAppSize = app.sizeBytes
 
-        cleaner.delete(urls: targets) { [weak self] outcome in
-            guard let self else { return }
-            self.isUninstalling = false
+        var targets: [Cleaner.Target] = [
+            Cleaner.Target(url: app.url, preferTrash: preferTrash, cleanContentsOnly: false, bootoutLaunchJob: false)
+        ]
+        targets += selectedLeftovers.map {
+            Cleaner.Target(
+                url: $0.url,
+                preferTrash: preferTrash,
+                cleanContentsOnly: false,
+                bootoutLaunchJob: isLaunchJobPlist($0.url)
+            )
+        }
 
-            var freed = app.sizeBytes ?? 0
-            for u in outcome.deleted {
-                freed += sizeByPath[u.standardizedFileURL.path] ?? 0
-            }
-            let appDeleted = outcome.deleted.contains {
-                $0.standardizedFileURL.path == app.url.standardizedFileURL.path
-            }
-            if appDeleted {
-                self.apps.removeAll { $0 === app }
-                self.applyFilter()
-            }
-            self.clearDetail()
+        // 若用户秒点卸载时后台尚未算完 App 大小，在后台补算后再调用删除，确保释放容量统计准确且不阻塞主线程
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let resolvedAppSize = cachedAppSize ?? SizeUtil.sizeOf(app.url)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.cleaner.delete(targets: targets) { [weak self] outcome in
+                    guard let self else { return }
+                    self.isUninstalling = false
+                    self.refreshButton.isEnabled = true
 
-            let alert = NSAlert()
-            if outcome.failed.isEmpty && appDeleted {
-                alert.messageText = "已成功卸载"
-                var msg = "「\(app.displayName)」已卸载，共释放 \(Theme.formatBytes(freed))。"
-                if outcome.usedAdmin { msg += "\n部分系统位置的文件已经管理员授权删除。" }
-                alert.informativeText = msg
-            } else {
-                alert.messageText = "部分文件未能删除"
-                alert.informativeText = "成功 \(outcome.deleted.count) 项，失败 \(outcome.failed.count) 项。\n请确保退出所有相关的应用程序，然后重试。"
+                    let appDeleted = outcome.deleted.contains {
+                        $0.standardizedFileURL.path == appStdPath
+                    }
+                    var freed: Int64 = appDeleted ? resolvedAppSize : 0
+                    for u in outcome.deleted {
+                        let p = u.standardizedFileURL.path
+                        if p != appStdPath {
+                            freed += leftoverSizeByPath[p] ?? 0
+                        }
+                    }
+
+                    if appDeleted {
+                        self.apps.removeAll { $0 === app }
+                        self.applyFilter()
+                        self.clearDetail()
+                    } else if self.currentApp === app {
+                        // 若仅部分残留被删而 App 本体未删成，移除已删残留并保持详情可重试
+                        let deletedSet = Set(outcome.deleted.map { $0.standardizedFileURL.path })
+                        self.leftoverItems.removeAll { deletedSet.contains($0.url.standardizedFileURL.path) }
+                        self.leftoverTable.reloadData()
+                        self.updateLeftoverSummary()
+                        self.uninstallButton.isEnabled = true
+                        self.uninstallHint.stringValue = "卸载未完成，可检查权限后重试"
+                    }
+
+                    let alert = NSAlert()
+                    if outcome.failed.isEmpty && appDeleted {
+                        alert.messageText = "已成功卸载"
+                        var msg = "「\(app.displayName)」已卸载，共处理 \(outcome.deleted.count) 项（\(Theme.formatBytes(freed))）。"
+                        if preferTrash && !outcome.usedAdmin {
+                            msg += "\n文件已移入废纸篓，确认无误后可在「垃圾清理」中清空。"
+                        } else if outcome.usedAdmin {
+                            msg += "\n部分受保护位置的文件已通过管理员授权清理。"
+                        }
+                        alert.informativeText = msg
+                    } else {
+                        alert.messageText = "部分文件未能删除"
+                        var msg = "成功 \(outcome.deleted.count) 项（\(Theme.formatBytes(freed))），失败 \(outcome.failed.count) 项。"
+                        if outcome.adminCancelled {
+                            msg += "\n原因：已取消管理员密码授权。"
+                        } else {
+                            msg += "\n请确认相关后台进程已退出（或在系统设置 → 隐私与安全性 → App 管理中检查授权）后重试。"
+                        }
+                        alert.informativeText = msg
+                    }
+                    alert.addButton(withTitle: "好")
+                    alert.runModal()
+                }
             }
-            alert.addButton(withTitle: "好")
-            alert.runModal()
         }
     }
 
@@ -536,7 +623,7 @@ extension UninstallerViewController: NSTableViewDataSource, NSTableViewDelegate 
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        tableView === appsTable
+        tableView === appsTable && !isUninstalling
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -556,8 +643,10 @@ extension UninstallerViewController: NSTableViewDataSource, NSTableViewDelegate 
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         if tableView === appsTable {
+            guard row >= 0, row < filteredApps.count else { return nil }
             return makeAppCell(app: filteredApps[row], row: row)
         } else {
+            guard row >= 0, row < leftoverItems.count else { return nil }
             return makeLeftoverCell(item: leftoverItems[row], row: row)
         }
     }
@@ -576,6 +665,7 @@ extension UninstallerViewController: NSTableViewDataSource, NSTableViewDelegate 
         name.identifier = NSUserInterfaceItemIdentifier("appTitle")
         name.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         name.lineBreakMode = .byTruncatingMiddle
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         cell.addSubview(name)
 
         var sub = app.bundleID
@@ -586,6 +676,7 @@ extension UninstallerViewController: NSTableViewDataSource, NSTableViewDelegate 
         subLabel.font = NSFont.systemFont(ofSize: 11)
         subLabel.textColor = .tertiaryLabelColor
         subLabel.lineBreakMode = .byTruncatingMiddle
+        subLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         cell.addSubview(subLabel)
 
         let sizeLabel = NSTextField(labelWithString: app.sizeBytes.map { Theme.formatBytes($0) } ?? "计算中…")
@@ -593,6 +684,7 @@ extension UninstallerViewController: NSTableViewDataSource, NSTableViewDelegate 
         sizeLabel.identifier = NSUserInterfaceItemIdentifier("appSize")
         sizeLabel.font = NSFont.systemFont(ofSize: 12)
         sizeLabel.textColor = .secondaryLabelColor
+        sizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         cell.addSubview(sizeLabel)
 
         NSLayoutConstraint.activate([
@@ -609,7 +701,6 @@ extension UninstallerViewController: NSTableViewDataSource, NSTableViewDelegate 
             sizeLabel.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             sizeLabel.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12)
         ])
-        // 构建时按当前选中态上色（行视图复用时 selectionDidChange 不会重发）
         RowTextColors.apply(cell, selected: appsTable.isRowSelected(row))
         return cell
     }
@@ -627,18 +718,22 @@ extension UninstallerViewController: NSTableViewDataSource, NSTableViewDelegate 
         name.font = NSFont.systemFont(ofSize: 12.5)
         name.lineBreakMode = .byTruncatingMiddle
         name.toolTip = item.url.path
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         cell.addSubview(name)
 
-        let kind = NSTextField(labelWithString: item.kindDescription)
+        let kindText = item.isHighConfidence ? item.kindDescription : "\(item.kindDescription) · 疑似关联"
+        let kind = NSTextField(labelWithString: kindText)
         kind.translatesAutoresizingMaskIntoConstraints = false
-        kind.font = NSFont.systemFont(ofSize: 11)
-        kind.textColor = .tertiaryLabelColor
+        kind.font = NSFont.systemFont(ofSize: 11, weight: item.isHighConfidence ? .regular : .medium)
+        kind.textColor = item.isHighConfidence ? .tertiaryLabelColor : .systemOrange
+        kind.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         cell.addSubview(kind)
 
         let sizeLabel = NSTextField(labelWithString: Theme.formatBytes(item.size))
         sizeLabel.translatesAutoresizingMaskIntoConstraints = false
         sizeLabel.font = NSFont.systemFont(ofSize: 12)
         sizeLabel.textColor = .secondaryLabelColor
+        sizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         cell.addSubview(sizeLabel)
 
         NSLayoutConstraint.activate([
@@ -648,6 +743,7 @@ extension UninstallerViewController: NSTableViewDataSource, NSTableViewDelegate 
             name.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             kind.leadingAnchor.constraint(equalTo: name.trailingAnchor, constant: 8),
             kind.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            kind.trailingAnchor.constraint(lessThanOrEqualTo: sizeLabel.leadingAnchor, constant: -10),
             sizeLabel.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12),
             sizeLabel.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])

@@ -1,7 +1,7 @@
 import AppKit
 
-/// 垃圾清理页：扫描系统缓存/日志/废纸篓/Xcode 垃圾/安装包，勾选后清理。
-/// 功能范围对应 CleanMyMac「垃圾清理」模块（去掉邮件附件子项），见分析手记 §六。
+/// 垃圾清理页：扫描系统缓存/日志/本机废纸篓/Xcode 垃圾/安装包，勾选后分级清理。
+/// 安装包默认移入废纸篓留后悔药；Xcode 高危项（Archives / 模拟器设备整机）默认不勾选且标橙色警示。
 final class JunkViewController: NSViewController {
     private enum TableRow {
         case header(JunkGroup)
@@ -15,6 +15,8 @@ final class JunkViewController: NSViewController {
     private var isScanning = false
     private var hasScanned = false
     private var isCleaning = false
+
+    var isBusyWithClean: Bool { isCleaning }
 
     // UI
     private let tableView = NSTableView()
@@ -34,7 +36,7 @@ final class JunkViewController: NSViewController {
         title.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(title)
 
-        let subtitle = Theme.caption("清理系统缓存、日志与废纸篓，释放存储空间")
+        let subtitle = Theme.caption("清理系统缓存、日志与本机废纸篓，安装包自动移入废纸篓")
         subtitle.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(subtitle)
 
@@ -54,6 +56,7 @@ final class JunkViewController: NSViewController {
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = NSFont.systemFont(ofSize: 12)
         statusLabel.textColor = .secondaryLabelColor
+        statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.isHidden = true
         root.addSubview(statusLabel)
 
@@ -107,12 +110,14 @@ final class JunkViewController: NSViewController {
 
             subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
             subtitle.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            subtitle.trailingAnchor.constraint(lessThanOrEqualTo: rescanButton.leadingAnchor, constant: -12),
 
             statusProgress.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 10),
             statusProgress.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
             statusProgress.widthAnchor.constraint(equalToConstant: 180),
             statusLabel.centerYAnchor.constraint(equalTo: statusProgress.centerYAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: statusProgress.trailingAnchor, constant: 8),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -24),
 
             scrollTopConstraint,
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
@@ -120,6 +125,7 @@ final class JunkViewController: NSViewController {
             scrollView.bottomAnchor.constraint(equalTo: selectionLabel.topAnchor, constant: -12),
 
             selectionLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            selectionLabel.trailingAnchor.constraint(lessThanOrEqualTo: cleanButton.leadingAnchor, constant: -12),
             selectionLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
             cleanButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
             cleanButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
@@ -160,7 +166,7 @@ final class JunkViewController: NSViewController {
         scanner.scan(onProgress: { [weak self] p in
             guard let self else { return }
             self.statusProgress.minValue = 0
-            self.statusProgress.maxValue = Double(p.totalCategories)
+            self.statusProgress.maxValue = Double(max(1, p.totalCategories))
             self.statusProgress.doubleValue = Double(p.categoryIndex)
             self.statusLabel.stringValue = "正在扫描「\(p.category.title)」（\(p.categoryIndex + 1)/\(p.totalCategories)）"
         }, onFinished: { [weak self] result in
@@ -171,10 +177,11 @@ final class JunkViewController: NSViewController {
             self.isScanning = false
             self.hasScanned = true
             self.rescanButton.isEnabled = true
+            self.statusProgress.doubleValue = self.statusProgress.maxValue
             self.statusProgress.stopAnimation(nil)
             let total = result.reduce(Int64(0)) { $0 + $1.totalSize }
             let count = result.reduce(0) { $0 + $1.items.count }
-            self.statusLabel.stringValue = "扫描完成：\(count) 个项目，共 \(Theme.formatBytes(total))"
+            self.statusLabel.stringValue = "扫描完成：发现 \(count) 个项目，总占用 \(Theme.formatBytes(total))"
             self.updateFooter()
         })
     }
@@ -200,10 +207,28 @@ final class JunkViewController: NSViewController {
             a.runModal()
             return
         }
+
         let total = selected.reduce(Int64(0)) { $0 + $1.size }
+        let hasCautious = selected.contains { $0.cautionNote != nil }
+        let hasInstallers = selected.contains { $0.category.preferTrashOnClean }
+        let hasDirect = selected.contains { !$0.category.preferTrashOnClean }
+
+        var desc = "将处理 \(selected.count) 个项目，预计释放 \(Theme.formatBytes(total))。"
+        if hasInstallers && hasDirect {
+            desc += "\n• 下载目录中的安装包将移入废纸篓；\n• 缓存、日志与废纸篓中的项目将被永久删除。"
+        } else if hasInstallers {
+            desc += "\n所选安装包将移入废纸篓（可在废纸篓中恢复）。"
+        } else {
+            desc += "\n所选项目将被永久删除。"
+        }
+        if hasCautious {
+            desc += "\n\n⚠️ 注意：您勾选了高危开发数据（如 Xcode 发版归档或模拟器整机数据），清理后不可恢复！"
+        }
+
         let confirm = NSAlert()
-        confirm.messageText = "开始清理？"
-        confirm.informativeText = "将删除 \(selected.count) 个项目，共 \(Theme.formatBytes(total))。废纸篓中的项目将被永久删除。"
+        confirm.alertStyle = hasCautious ? .critical : .warning
+        confirm.messageText = "确认开始清理？"
+        confirm.informativeText = desc
         confirm.addButton(withTitle: "清理")
         confirm.addButton(withTitle: "取消")
         guard confirm.runModal() == .alertFirstButtonReturn else { return }
@@ -216,12 +241,20 @@ final class JunkViewController: NSViewController {
         statusProgress.startAnimation(nil)
         statusLabel.stringValue = "正在清理…"
 
-        // 先记录待删项目的大小（删除后模型里就查不到了）
-        let sizeByPath = Dictionary(uniqueKeysWithValues: selected.map {
-            ($0.url.standardizedFileURL.path, $0.size)
-        })
+        let sizeByPath = Dictionary(
+            selected.map { ($0.url.standardizedFileURL.path, $0.size) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let targets = selected.map {
+            Cleaner.Target(
+                url: $0.url,
+                preferTrash: $0.category.preferTrashOnClean,
+                cleanContentsOnly: $0.cleanContentsOnly,
+                bootoutLaunchJob: false
+            )
+        }
 
-        cleaner.delete(urls: selected.map { $0.url }) { [weak self] outcome in
+        cleaner.delete(targets: targets) { [weak self] outcome in
             guard let self else { return }
             let freed = outcome.deleted.reduce(Int64(0)) { sum, url in
                 sum + (sizeByPath[url.standardizedFileURL.path] ?? 0)
@@ -235,23 +268,27 @@ final class JunkViewController: NSViewController {
             self.isCleaning = false
             self.rescanButton.isEnabled = true
             self.statusProgress.stopAnimation(nil)
+            self.statusLabel.stringValue = "清理完成：已处理 \(outcome.deleted.count) 项（\(Theme.formatBytes(freed))）"
             self.updateFooter()
-            NSLog("BENGCLEAN clean-completion deleted=%d failed=%d usedAdmin=%d",
-                  outcome.deleted.count, outcome.failed.count, outcome.usedAdmin ? 1 : 0)
 
             let alert = NSAlert()
             if outcome.failed.isEmpty {
                 alert.messageText = "清理完毕"
-                var msg = "共删除 \(outcome.deleted.count) 个项目，释放 \(Theme.formatBytes(freed))。"
-                if outcome.usedAdmin { msg += "\n部分系统位置的文件已经管理员授权删除。" }
+                var msg = "共清理 \(outcome.deleted.count) 个项目，释放 \(Theme.formatBytes(freed))。"
+                if outcome.usedAdmin { msg += "\n部分受保护位置的文件已通过管理员授权清理。" }
                 alert.informativeText = msg
             } else {
                 alert.messageText = "部分项目未能删除"
-                alert.informativeText = "成功 \(outcome.deleted.count) 项（释放 \(Theme.formatBytes(freed))），失败 \(outcome.failed.count) 项。\n请确保退出所有相关的应用程序，然后重试。"
+                var msg = "成功 \(outcome.deleted.count) 项（释放 \(Theme.formatBytes(freed))），未能删除 \(outcome.failed.count) 项。"
+                if outcome.adminCancelled {
+                    msg += "\n原因：已取消管理员密码授权，受保护目录的文件被跳过。"
+                } else {
+                    msg += "\n部分文件可能正被运行中的应用程序或系统守护进程占用，请退出相关应用后重试。"
+                }
+                alert.informativeText = msg
             }
             alert.addButton(withTitle: "好")
-            let resp = alert.runModal()
-            NSLog("BENGCLEAN clean-alert-returned resp=%ld", resp.rawValue)
+            alert.runModal()
         }
     }
 
@@ -267,8 +304,9 @@ final class JunkViewController: NSViewController {
     @objc private func headerCheckboxClicked(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, id.hasPrefix("h"),
               let row = Int(id.dropFirst(1)),
+              row >= 0, row < rows.count,
               case let .header(g) = rows[row] else { return }
-        let allOn = g.items.allSatisfy { $0.isSelected }
+        let allOn = !g.items.isEmpty && g.items.allSatisfy { $0.isSelected }
         for it in g.items { it.isSelected = !allOn }
         tableView.reloadData()
         updateFooter()
@@ -277,9 +315,10 @@ final class JunkViewController: NSViewController {
     @objc private func itemCheckboxClicked(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, id.hasPrefix("i"),
               let row = Int(id.dropFirst(1)),
+              row >= 0, row < rows.count,
               case let .item(it, g) = rows[row] else { return }
         it.isSelected = (sender.state == .on)
-        // 刷新该分组头行的复选框与大小
+        // 刷新该分组头行的复选框三态与已选大小
         if let headerRow = rows.firstIndex(where: { r in
             if case let .header(h) = r { return h === g } else { return false }
         }) {
@@ -297,11 +336,13 @@ extension JunkViewController: NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { 38 }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        guard row >= 0, row < rows.count else { return false }
         if case .header = rows[row] { return false }
         return true
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard row >= 0, row < rows.count else { return nil }
         switch rows[row] {
         case let .header(g):
             return makeHeaderCell(g: g, row: row)
@@ -316,7 +357,9 @@ extension JunkViewController: NSTableViewDataSource, NSTableViewDelegate {
         cb.translatesAutoresizingMaskIntoConstraints = false
         let allOn = !g.items.isEmpty && g.items.allSatisfy { $0.isSelected }
         let anyOn = g.items.contains { $0.isSelected }
+        cb.allowsMixedState = anyOn && !allOn
         cb.state = allOn ? .on : (anyOn ? .mixed : .off)
+        cb.isEnabled = !g.items.isEmpty
         cb.identifier = NSUserInterfaceItemIdentifier("h\(row)")
         cell.addSubview(cb)
 
@@ -332,12 +375,20 @@ extension JunkViewController: NSTableViewDataSource, NSTableViewDelegate {
         let title = NSTextField(labelWithString: "\(g.category.title)（\(g.items.count) 项）")
         title.translatesAutoresizingMaskIntoConstraints = false
         title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        title.lineBreakMode = .byTruncatingTail
         cell.addSubview(title)
 
-        let sizeLabel = NSTextField(labelWithString: Theme.formatBytes(g.totalSize))
+        let sizeText: String
+        if anyOn && !allOn {
+            sizeText = "已选 \(Theme.formatBytes(g.selectedSize)) / \(Theme.formatBytes(g.totalSize))"
+        } else {
+            sizeText = Theme.formatBytes(g.totalSize)
+        }
+        let sizeLabel = NSTextField(labelWithString: sizeText)
         sizeLabel.translatesAutoresizingMaskIntoConstraints = false
         sizeLabel.font = NSFont.systemFont(ofSize: 12)
         sizeLabel.textColor = .secondaryLabelColor
+        sizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         cell.addSubview(sizeLabel)
 
         NSLayoutConstraint.activate([
@@ -348,6 +399,7 @@ extension JunkViewController: NSTableViewDataSource, NSTableViewDelegate {
             iconView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             title.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
             title.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: sizeLabel.leadingAnchor, constant: -10),
             sizeLabel.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12),
             sizeLabel.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
@@ -377,15 +429,17 @@ extension JunkViewController: NSTableViewDataSource, NSTableViewDelegate {
         name.font = NSFont.systemFont(ofSize: 12.5)
         name.lineBreakMode = .byTruncatingMiddle
         name.toolTip = item.url.path
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         cell.addSubview(name)
 
         let sizeLabel = NSTextField(labelWithString: Theme.formatBytes(item.size))
         sizeLabel.translatesAutoresizingMaskIntoConstraints = false
         sizeLabel.font = NSFont.systemFont(ofSize: 12)
         sizeLabel.textColor = .secondaryLabelColor
+        sizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         cell.addSubview(sizeLabel)
 
-        NSLayoutConstraint.activate([
+        var constraints: [NSLayoutConstraint] = [
             cb.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 34),
             cb.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             iconView.leadingAnchor.constraint(equalTo: cb.trailingAnchor, constant: 8),
@@ -395,7 +449,25 @@ extension JunkViewController: NSTableViewDataSource, NSTableViewDelegate {
             name.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             sizeLabel.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12),
             sizeLabel.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
-        ])
+        ]
+
+        if let caution = item.cautionNote {
+            let badge = NSTextField(labelWithString: "⚠ \(caution)")
+            badge.translatesAutoresizingMaskIntoConstraints = false
+            badge.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+            badge.textColor = .systemOrange
+            badge.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            cell.addSubview(badge)
+            constraints += [
+                badge.leadingAnchor.constraint(equalTo: name.trailingAnchor, constant: 8),
+                badge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                badge.trailingAnchor.constraint(lessThanOrEqualTo: sizeLabel.leadingAnchor, constant: -10)
+            ]
+        } else {
+            constraints.append(name.trailingAnchor.constraint(lessThanOrEqualTo: sizeLabel.leadingAnchor, constant: -10))
+        }
+
+        NSLayoutConstraint.activate(constraints)
         return cell
     }
 }

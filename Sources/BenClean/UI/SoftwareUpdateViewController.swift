@@ -1,6 +1,6 @@
 import AppKit
 
-/// 软件更新页：显示当前版本、手动检查更新、新版本信息与下载入口。
+/// 软件更新页：显示当前版本、同步启动静默检查结果、手动检查更新与下载入口。
 /// 发版机制 = 推送 app-updates 仓库的 versions.json（与家族其他 App 一致）。
 final class SoftwareUpdateViewController: NSViewController {
     private let checker = UpdateChecker.shared
@@ -8,6 +8,7 @@ final class SoftwareUpdateViewController: NSViewController {
     private enum State { case idle, checking, upToDate, newVersion, error }
     private var state: State = .idle
     private var pendingRelease: UpdateChecker.AppRelease?
+    private var lastCheckError: String = ""
 
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
@@ -54,6 +55,7 @@ final class SoftwareUpdateViewController: NSViewController {
         statusNotes.translatesAutoresizingMaskIntoConstraints = false
         statusNotes.font = NSFont.systemFont(ofSize: 12)
         statusNotes.textColor = .secondaryLabelColor
+        statusNotes.alignment = .center
         statusNotes.isHidden = true
         root.addSubview(statusNotes)
 
@@ -122,7 +124,7 @@ final class SoftwareUpdateViewController: NSViewController {
             downloadButton.centerXAnchor.constraint(equalTo: root.centerXAnchor),
 
             spinner.centerYAnchor.constraint(equalTo: statusIcon.centerYAnchor),
-            spinner.leadingAnchor.constraint(equalTo: statusIcon.trailingAnchor, constant: 10),
+            spinner.centerXAnchor.constraint(equalTo: root.centerXAnchor),
 
             lastCheckLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
             lastCheckLabel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
@@ -132,20 +134,42 @@ final class SoftwareUpdateViewController: NSViewController {
         ])
 
         self.view = root
+        syncStateFromChecker()
         renderState()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        syncStateFromChecker()
         renderState()
+    }
+
+    /// 同步启动静默检查已缓存的结果，避免用户切进更新页仍看到「未检查」
+    private func syncStateFromChecker() {
+        if checker.isChecking {
+            state = .checking
+            return
+        }
+        guard state == .idle, checker.lastCheckDate != nil else { return }
+        if let err = checker.lastCheckError {
+            state = .error
+            lastCheckError = err
+        } else if checker.hasUpdate {
+            state = .newVersion
+            pendingRelease = checker.latest
+        } else {
+            state = .upToDate
+        }
     }
 
     @objc private func checkClicked() {
         state = .checking
         pendingRelease = nil
+        spinner.startAnimation(nil)
         renderState()
-        checker.check(interactive: true) { [weak self] error in
+        checker.check(interactive: true, completion: { [weak self] error in
             guard let self else { return }
+            self.spinner.stopAnimation(nil)
             if let error {
                 self.state = .error
                 self.lastCheckError = error
@@ -154,7 +178,7 @@ final class SoftwareUpdateViewController: NSViewController {
                 if self.state == .newVersion { self.pendingRelease = self.checker.latest }
             }
             self.renderState()
-        }
+        })
     }
 
     @objc private func downloadClicked() {
@@ -163,11 +187,10 @@ final class SoftwareUpdateViewController: NSViewController {
         NSWorkspace.shared.open(url)
     }
 
-    private var lastCheckError: String = ""
-
     private func renderState() {
         checkButton.isEnabled = (state != .checking)
-        spinner.isHidden = state != .checking
+        spinner.isHidden = (state != .checking)
+        if state == .checking { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         statusNotes.isHidden = true
         downloadButton.isHidden = true
 
@@ -188,7 +211,7 @@ final class SoftwareUpdateViewController: NSViewController {
             statusTitle.stringValue = t
             statusNotes.isHidden = false
             statusNotes.stringValue = pendingRelease?.notes ?? ""
-            downloadButton.isHidden = false
+            downloadButton.isHidden = (pendingRelease?.download_url ?? "").isEmpty
         case .error:
             statusIcon.image = symbol("exclamationmark.triangle.fill", color: .systemOrange)
             statusTitle.stringValue = "检查失败"
@@ -214,12 +237,13 @@ final class SoftwareUpdateViewController: NSViewController {
 
 extension NSImage {
     func tinted(with color: NSColor) -> NSImage {
-        let img = self.copy() as! NSImage
-        img.lockFocus()
-        color.set()
-        let rect = NSRect(origin: .zero, size: img.size)
-        rect.fill(using: .sourceAtop)
-        img.unlockFocus()
+        let img = NSImage(size: size, flipped: false) { [weak self] rect in
+            guard let self else { return false }
+            self.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
         img.isTemplate = false
         return img
     }

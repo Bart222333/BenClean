@@ -73,14 +73,18 @@ private final class SidebarItemView: NSView {
     }
 }
 
-/// 主窗口：左侧边栏（垃圾清理 / 卸载软件）+ 右侧内容区
-final class MainWindowController: NSWindowController {
+/// 主窗口：左侧边栏（垃圾清理 / 卸载软件 / 软件更新）+ 右侧内容区，含清理/卸载进行中退出保护
+final class MainWindowController: NSWindowController, NSWindowDelegate {
     private let junkVC = JunkViewController()
     private let uninstallerVC = UninstallerViewController()
     private let updateVC = SoftwareUpdateViewController()
     private let contentContainer = NSView()
     private var sidebarItems: [SidebarItemView] = []
     private var currentModule = -1
+
+    var isPerformingDestructiveTask: Bool {
+        junkVC.isBusyWithClean || uninstallerVC.isBusyWithUninstall
+    }
 
     convenience init() {
         let window = NSWindow(
@@ -94,8 +98,27 @@ final class MainWindowController: NSWindowController {
         window.setFrameAutosaveName("BenCleanMainWindow")
         window.center()
         self.init(window: window)
+        window.delegate = self
         buildUI()
         selectModule(0)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if isPerformingDestructiveTask {
+            return confirmInterruptTask()
+        }
+        return true
+    }
+
+    /// 清理/卸载进行中请求退出的二次确认（参考 CleanMyMac 退出中断保护文案）
+    func confirmInterruptTask() -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "正在执行清理或卸载操作"
+        alert.informativeText = "现在退出应用程序将中断当前进程，并可能导致清理或卸载结果不完整。"
+        alert.addButton(withTitle: "继续等待")
+        alert.addButton(withTitle: "仍要退出")
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private func buildUI() {

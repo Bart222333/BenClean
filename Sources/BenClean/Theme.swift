@@ -43,9 +43,10 @@ enum Theme {
     }
 
     static func formatBytes(_ bytes: Int64) -> String {
+        if bytes <= 0 { return "0 KB" }
         let f = ByteCountFormatter()
         f.countStyle = .file
-        f.allowedUnits = [.useGB, .useMB, .useKB]
+        f.allowedUnits = [.useGB, .useMB, .useKB, .useBytes]
         return f.string(fromByteCount: bytes)
     }
 }

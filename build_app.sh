@@ -13,7 +13,7 @@ STAGE_DIR="$SCRIPT_DIR/.build/stage"
 mkdir -p "$DIST_DIR" "$STAGE_DIR"
 
 ensure_icon() {
-    if [ ! -f "$DIST_DIR/AppIcon.icns" ]; then
+    if [ ! -f "$DIST_DIR/AppIcon.icns" ] || [ "$SCRIPT_DIR/scripts/make_icon.swift" -nt "$DIST_DIR/AppIcon.icns" ]; then
         echo "==> 生成应用图标..."
         ICONSET_DIR="$DIST_DIR/AppIcon.iconset"
         rm -rf "$ICONSET_DIR"
@@ -70,9 +70,9 @@ package_bundle() {
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.0.1</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>
