@@ -47,8 +47,9 @@ final class UninstallerViewController: NSViewController {
     private let appsScroll = NSScrollView()
     private let appsProgressLabel = NSTextField(labelWithString: "")
     private var appsScrollTop: NSLayoutConstraint!
+    private var splitView: NSSplitView!
+    private var rightPane: NSView!
 
-    private let emptyLabel = NSTextField(labelWithString: "选择左侧应用，查看残留文件并卸载")
     private let detailView = NSView()
     private let detailIcon = NSImageView()
     private let detailName = NSTextField(labelWithString: "")
@@ -67,6 +68,7 @@ final class UninstallerViewController: NSViewController {
         split.translatesAutoresizingMaskIntoConstraints = false
         split.isVertical = true
         split.dividerStyle = .thin
+        splitView = split
         root.addSubview(split)
         NSLayoutConstraint.activate([
             split.topAnchor.constraint(equalTo: root.topAnchor),
@@ -78,7 +80,6 @@ final class UninstallerViewController: NSViewController {
         // ===== 左 pane：搜索 + 应用列表 =====
         let left = NSView()
         split.addArrangedSubview(left)
-        left.widthAnchor.constraint(equalTo: split.widthAnchor, multiplier: 0.42).priority = NSLayoutConstraint.Priority(rawValue: 500)
 
         searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.placeholderString = "搜索应用…"
@@ -134,22 +135,11 @@ final class UninstallerViewController: NSViewController {
             appsScroll.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -14)
         ])
 
-        // ===== 右 pane：详情 =====
+        // ===== 右 pane：详情（未选中应用时不加入 split view） =====
         let right = NSView()
-        split.addArrangedSubview(right)
-
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.font = NSFont.systemFont(ofSize: 13)
-        emptyLabel.textColor = .tertiaryLabelColor
-        emptyLabel.alignment = .center
-        right.addSubview(emptyLabel)
-        NSLayoutConstraint.activate([
-            emptyLabel.centerXAnchor.constraint(equalTo: right.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: right.centerYAnchor)
-        ])
+        rightPane = right
 
         detailView.translatesAutoresizingMaskIntoConstraints = false
-        detailView.isHidden = true
         right.addSubview(detailView)
         NSLayoutConstraint.activate([
             detailView.topAnchor.constraint(equalTo: right.topAnchor),
@@ -342,17 +332,24 @@ final class UninstallerViewController: NSViewController {
         updateEmptyState()
     }
 
-    private func updateEmptyState() {
-        let hasSelection = currentApp != nil
-        emptyLabel.isHidden = hasSelection
-        detailView.isHidden = !hasSelection
-        if !hasSelection && apps.isEmpty && !isLoadingApps {
-            emptyLabel.stringValue = filteredApps.isEmpty && !searchQuery.isEmpty
-                ? "没有匹配的应用"
-                : "未找到可卸载的应用"
-        } else if !hasSelection {
-            emptyLabel.stringValue = "选择左侧应用，查看残留文件并卸载"
+    /// 右列随选中态出现/收回：未选中时列表占满全宽，选中后 42%/58% 分栏
+    private func setDetailVisible(_ visible: Bool) {
+        if visible {
+            if rightPane.superview == nil {
+                splitView.addArrangedSubview(rightPane)
+            }
+            let w = splitView.bounds.width
+            if w > 0 { splitView.setPosition(w * 0.42, ofDividerAt: 0) }
+        } else {
+            if rightPane.superview != nil {
+                splitView.removeArrangedSubview(rightPane)
+                rightPane.removeFromSuperview()
+            }
         }
+    }
+
+    private func updateEmptyState() {
+        setDetailVisible(currentApp != nil)
     }
 
     private func updateAppRow(_ app: AppEntry) {
