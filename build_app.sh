@@ -27,9 +27,9 @@ ensure_icon() {
 build_arch() {
     local arch="$1"
     echo "==> 编译 Release ($arch)..."
-    swift build -c release --arch "$arch"
+    swift build ${SWIFTPM_FLAGS:-} -c release --arch "$arch"
     local bin_dir
-    bin_dir="$(swift build -c release --arch "$arch" --show-bin-path)"
+    bin_dir="$(swift build ${SWIFTPM_FLAGS:-} -c release --arch "$arch" --show-bin-path)"
     cp "$bin_dir/$APP_NAME" "$STAGE_DIR/${APP_NAME}-${arch}"
 }
 
