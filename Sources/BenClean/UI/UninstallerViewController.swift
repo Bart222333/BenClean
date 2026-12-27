@@ -581,7 +581,7 @@ final class UninstallerViewController: NSViewController {
                         if preferTrash && !outcome.usedAdmin {
                             msg += "\n文件已移入废纸篓，确认无误后可在「垃圾清理」中清空。"
                         } else if outcome.usedAdmin {
-                            msg += "\n部分受保护位置的文件已通过管理员授权清理。"
+                            msg += "\n部分受保护位置的文件已通过管理员授权直接彻底删除（未经过废纸篓）。"
                         }
                         alert.informativeText = msg
                     } else {

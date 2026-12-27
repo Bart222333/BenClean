@@ -108,11 +108,14 @@ final class JunkScanner {
     private func scanCaches() -> [JunkItem] {
         let home = fm.homeDirectoryForCurrentUser
         let selfID = Bundle.main.bundleIdentifier ?? "local.bart222.BenClean"
-        // CloudKit / FamilyCircle 等系统同步元数据缓存由系统强保护且清完即重建，默认跳过减少无意义报错
+        // CloudKit / FamilyCircle / iCloud Drive 等系统同步元数据缓存由系统强保护且清完即重建，默认跳过减少无意义报错
         let protectedCaches: Set<String> = [
             selfID,
             "CloudKit",
             "FamilyCircle",
+            "GeoServices",
+            "com.apple.bird",
+            "com.apple.nsurlsessiond",
             "com.apple.HomeKit",
             "com.apple.Safari",
             "com.apple.LaunchServices.dv"
@@ -278,9 +281,26 @@ final class JunkScanner {
     private func scanInstallers() -> [JunkItem] {
         let home = fm.homeDirectoryForCurrentUser
         let downloads = home.appendingPathComponent("Downloads", isDirectory: true)
-        return items(in: downloads, category: .installers) { name in
+        let sevenDaysAgo = Date().addingTimeInterval(-7 * 24 * 60 * 60)
+        let found = items(in: downloads, category: .installers) { name in
             let lower = name.lowercased()
             return lower.hasSuffix(".dmg") || lower.hasSuffix(".pkg") || lower.hasSuffix(".mpkg")
+        }
+        return found.map { item in
+            if let mdate = (try? item.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+               mdate > sevenDaysAgo {
+                return JunkItem(
+                    url: item.url,
+                    category: item.category,
+                    name: item.name,
+                    size: item.size,
+                    isDirectory: item.isDirectory,
+                    isSelected: false,
+                    cleanContentsOnly: item.cleanContentsOnly,
+                    cautionNote: "近 7 天下载，默认不勾选"
+                )
+            }
+            return item
         }
     }
 }

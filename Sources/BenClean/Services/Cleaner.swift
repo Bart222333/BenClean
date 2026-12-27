@@ -214,21 +214,25 @@ final class Cleaner {
     private func deleteWithAdmin(deletePaths: [String], bootoutPaths: [String]) -> (invoked: Bool, cancelled: Bool) {
         guard !deletePaths.isEmpty else { return (false, false) }
 
-        // argv 协议：前半段为 bootoutCount 个 plist 路径，后半段为待 rm -rf 的路径，第 1 个参数传 bootout 数量
+        // argv 协议：第 1 个参数为当前用户 UID，第 2 个参数为 bootout 数量，随后是 bootout plist 路径与待 rm -rf 路径
         let appleScript = """
         on run argv
-            set bootCount to (item 1 of argv) as integer
+            set userUID to item 1 of argv
+            set bootCount to (item 2 of argv) as integer
             set totalCount to count of argv
             set scriptLines to {}
             if bootCount > 0 then
-                repeat with i from 2 to (1 + bootCount)
+                repeat with i from 3 to (2 + bootCount)
                     set p to item i of argv
+                    if p starts with "/Library/LaunchAgents/" then
+                        set end of scriptLines to "/bin/launchctl bootout gui/" & userUID & " " & (quoted form of p) & " >/dev/null 2>&1 || true"
+                    end if
                     set end of scriptLines to "/bin/launchctl bootout system " & (quoted form of p) & " >/dev/null 2>&1 || true"
                 end repeat
             end if
-            if totalCount >= (2 + bootCount) then
+            if totalCount >= (3 + bootCount) then
                 set rmCmd to "/bin/rm -rf --"
-                repeat with i from (2 + bootCount) to totalCount
+                repeat with i from (3 + bootCount) to totalCount
                     set p to item i of argv
                     set rmCmd to rmCmd & " " & (quoted form of p)
                 end repeat
@@ -243,7 +247,7 @@ final class Cleaner {
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        var args = ["-e", appleScript, "--", "\(bootoutPaths.count)"]
+        var args = ["-e", appleScript, "--", "\(getuid())", "\(bootoutPaths.count)"]
         args.append(contentsOf: bootoutPaths)
         args.append(contentsOf: deletePaths)
         p.arguments = args
