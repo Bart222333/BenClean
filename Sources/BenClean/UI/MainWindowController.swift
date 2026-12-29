@@ -102,8 +102,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.center()
         self.init(window: window)
         window.delegate = self
+        junkVC.onIgnoreListChanged = { [weak self] in
+            self?.uninstallerVC.refreshCurrentAppLeftoversIfNeeded()
+        }
+        uninstallerVC.onIgnoreListChanged = { [weak self] in
+            self?.junkVC.syncAfterExternalIgnoreChange()
+        }
         buildUI()
         selectModule(0)
+    }
+
+    func openSoftwareUpdateAndCheck() {
+        selectModule(2)
+        updateVC.triggerCheck()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

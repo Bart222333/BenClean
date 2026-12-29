@@ -258,12 +258,18 @@ final class JunkScanner {
             if IgnoreListStore.shared.shouldIgnore(url: c.url) { continue }
             let std = c.url.standardizedFileURL.path
             guard fm.fileExists(atPath: c.url.path), !seenPaths.contains(std) else { continue }
-            // 容器目录若已经为空（无非元数据子文件），不列入垃圾列表，避免清理后重扫反复出现 0 KB 空壳
+            // 容器目录若已经为空（无非元数据且未被忽略的子文件），不列入垃圾列表，避免清理后重扫反复出现 0 KB 空壳
             let children = (try? fm.contentsOfDirectory(at: c.url, includingPropertiesForKeys: nil, options: []))?
-                .filter { !Self.metadataSkipNames.contains($0.lastPathComponent) } ?? []
+                .filter {
+                    !Self.metadataSkipNames.contains($0.lastPathComponent)
+                        && !IgnoreListStore.shared.shouldIgnore(url: $0)
+                } ?? []
             guard !children.isEmpty else { continue }
 
-            let size = SizeUtil.sizeOf(c.url)
+            let size = children.reduce(Int64(0)) { sum, child in
+                if isCancelled { return sum }
+                return sum + SizeUtil.sizeOf(child)
+            }
             guard size > 0 else { continue }
 
             seenPaths.insert(std)

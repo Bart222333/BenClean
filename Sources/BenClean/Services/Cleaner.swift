@@ -72,6 +72,7 @@ final class Cleaner {
                     var failedChildrenForAdmin: [String] = []
                     var hardFailed = false
                     for child in children {
+                        if IgnoreListStore.shared.shouldIgnore(url: child) { continue }
                         do {
                             try self.removeSingle(child, preferTrash: target.preferTrash)
                         } catch {

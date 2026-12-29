@@ -27,6 +27,8 @@ enum RowTextColors {
 
 /// 卸载软件页：应用列表 + 分级残留文件查找（高置信度默认勾选 / 疑似关联默认不勾）+ 安全卸载（优先废纸篓 + launchctl bootout）。
 final class UninstallerViewController: NSViewController {
+    var onIgnoreListChanged: (() -> Void)?
+
     private let library = AppLibrary.shared
     private let finder = LeftoverFinder()
     private let cleaner = Cleaner()
@@ -202,6 +204,9 @@ final class UninstallerViewController: NSViewController {
         leftoverTable.columnAutoresizingStyle = .sequentialColumnAutoresizingStyle
         leftoverTable.dataSource = self
         leftoverTable.delegate = self
+        let leftoverMenu = NSMenu()
+        leftoverMenu.delegate = self
+        leftoverTable.menu = leftoverMenu
         leftoverScroll.documentView = leftoverTable
         detailView.addSubview(leftoverScroll)
 
@@ -395,6 +400,12 @@ final class UninstallerViewController: NSViewController {
 
     // ===== 残留文件 =====
 
+    /// 忽略列表规则发生变化后，若当前已选中某个应用，重新刷新其残留文件列表
+    func refreshCurrentAppLeftoversIfNeeded() {
+        guard isViewLoaded, let app = currentApp, !isUninstalling else { return }
+        showDetail(for: app)
+    }
+
     private func showDetail(for app: AppEntry) {
         currentApp = app
         leftoverItems = []
@@ -418,15 +429,19 @@ final class UninstallerViewController: NSViewController {
             self.leftoverBusy.isHidden = true
             self.leftoverScroll.isHidden = false
             self.uninstallButton.isEnabled = !app.isSystem && !self.isUninstalling
-            let hasSuspect = items.contains { !$0.isHighConfidence }
-            if app.isSystem {
-                self.uninstallHint.stringValue = "系统自带应用，不可卸载"
-            } else if hasSuspect {
-                self.uninstallHint.stringValue = "橙色「疑似关联」项默认未勾，请核对后再选"
-            } else {
-                self.uninstallHint.stringValue = "默认移入废纸篓，一并清理勾选的残留文件"
-            }
+            self.refreshUninstallHint(for: app)
             self.updateLeftoverSummary()
+        }
+    }
+
+    private func refreshUninstallHint(for app: AppEntry) {
+        let hasSuspect = leftoverItems.contains { !$0.isHighConfidence }
+        if app.isSystem {
+            uninstallHint.stringValue = "系统自带应用，不可卸载"
+        } else if hasSuspect {
+            uninstallHint.stringValue = "橙色「疑似关联」项默认未勾，请核对后再选"
+        } else {
+            uninstallHint.stringValue = "默认移入废纸篓，一并清理勾选的残留文件"
         }
     }
 
@@ -623,6 +638,25 @@ final class UninstallerViewController: NSViewController {
         leftoverItems[row].isSelected = (sender.state == .on)
         updateLeftoverSummary()
     }
+
+    @objc private func revealLeftoverInFinder(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @objc private func addLeftoverToIgnoreList(_ sender: NSMenuItem) {
+        guard let item = sender.representedObject as? LeftoverItem else { return }
+        let stdPath = item.url.standardizedFileURL.path
+        guard !IgnoreListStore.isOverlyBroadPath(stdPath) else { return }
+        IgnoreListStore.shared.addRule(.init(kind: .exactPath, value: stdPath))
+        leftoverItems.removeAll { IgnoreListStore.shared.shouldIgnore(url: $0.url) }
+        leftoverTable.reloadData()
+        if let app = currentApp {
+            refreshUninstallHint(for: app)
+        }
+        updateLeftoverSummary()
+        onIgnoreListChanged?()
+    }
 }
 
 // ===== 表格数据源/代理 =====
@@ -770,5 +804,27 @@ extension UninstallerViewController: NSTextFieldDelegate {
         guard let tf = obj.object as? NSTextField, tf === searchField else { return }
         searchQuery = tf.stringValue
         applyFilter()
+    }
+}
+
+extension UninstallerViewController: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard !isUninstalling else { return }
+        let row = leftoverTable.clickedRow
+        guard row >= 0, row < leftoverItems.count else { return }
+        let item = leftoverItems[row]
+
+        let reveal = NSMenuItem(title: "在访达中显示", action: #selector(revealLeftoverInFinder(_:)), keyEquivalent: "")
+        reveal.target = self
+        reveal.representedObject = item.url
+        menu.addItem(reveal)
+
+        menu.addItem(.separator())
+
+        let ignore = NSMenuItem(title: "加入忽略列表", action: #selector(addLeftoverToIgnoreList(_:)), keyEquivalent: "")
+        ignore.target = self
+        ignore.representedObject = item
+        menu.addItem(ignore)
     }
 }

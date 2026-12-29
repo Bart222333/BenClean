@@ -146,16 +146,28 @@ final class IgnoreListSheetController: NSViewController {
 
     @objc private func addPrefixClicked() {
         let alert = NSAlert()
-        alert.messageText = "添加忽略前缀"
-        alert.informativeText = "输入文件或目录名前缀（不区分大小写），例如 my-script 或 com.example.，命中后将在垃圾清理与残留扫描中自动跳过。"
+        alert.messageText = "添加忽略规则"
+        alert.informativeText = "选择匹配方式并输入文件或目录名（不区分大小写），例如 my-script 或 com.example.，命中后将在垃圾清理与残留扫描中自动跳过。"
+
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 62))
+        let modeControl = NSSegmentedControl(labels: ["前缀匹配", "精确名称"], trackingMode: .selectOne, target: nil, action: nil)
+        modeControl.selectedSegment = 0
+        modeControl.frame = NSRect(x: 0, y: 34, width: 184, height: 26)
+        accessory.addSubview(modeControl)
+
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
         field.placeholderString = "例如：my-backup"
-        alert.accessoryView = field
+        accessory.addSubview(field)
+
+        alert.accessoryView = accessory
         alert.addButton(withTitle: "添加")
         alert.addButton(withTitle: "取消")
+        alert.window.initialFirstResponder = field
+
         if alert.runModal() == .alertFirstButtonReturn {
             let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty, store.addRule(.init(kind: .namePrefix, value: text)) {
+            let kind: IgnoreListStore.Rule.Kind = (modeControl.selectedSegment == 1) ? .exactName : .namePrefix
+            if !text.isEmpty, store.addRule(.init(kind: kind, value: text)) {
                 didModify = true
                 reloadRules()
             }
@@ -172,14 +184,28 @@ final class IgnoreListSheetController: NSViewController {
         panel.prompt = "加入忽略"
         if panel.runModal() == .OK {
             var added = false
+            var rejectedPaths: [String] = []
             for url in panel.urls {
-                if store.addRule(.init(kind: .exactPath, value: url.standardizedFileURL.path)) {
+                let stdPath = url.standardizedFileURL.path
+                if IgnoreListStore.isOverlyBroadPath(stdPath) {
+                    rejectedPaths.append(stdPath)
+                    continue
+                }
+                if store.addRule(.init(kind: .exactPath, value: stdPath)) {
                     added = true
                 }
             }
             if added {
                 didModify = true
                 reloadRules()
+            }
+            if !rejectedPaths.isEmpty {
+                let warn = NSAlert()
+                warn.alertStyle = .warning
+                warn.messageText = "不能忽略过宽的根路径"
+                warn.informativeText = "以下路径范围过大，加入忽略会导致扫描大面积失效，请选择更具体的子目录或文件：\n" + rejectedPaths.joined(separator: "\n")
+                warn.addButton(withTitle: "好")
+                warn.runModal()
             }
         }
     }

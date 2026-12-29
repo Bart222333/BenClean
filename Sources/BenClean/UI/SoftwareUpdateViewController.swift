@@ -162,6 +162,12 @@ final class SoftwareUpdateViewController: NSViewController {
         }
     }
 
+    func triggerCheck() {
+        _ = self.view
+        guard state != .checking else { return }
+        checkClicked()
+    }
+
     @objc private func checkClicked() {
         state = .checking
         pendingRelease = nil
@@ -206,7 +212,8 @@ final class SoftwareUpdateViewController: NSViewController {
             statusTitle.stringValue = "已是最新版本"
         case .newVersion:
             statusIcon.image = symbol("arrow.down.circle.fill", color: Theme.accent)
-            var t = "发现新版本 \(pendingRelease?.version ?? "") (\(pendingRelease?.build ?? 0))"
+            var t = "发现新版本 \(pendingRelease?.version ?? "")"
+            if let build = pendingRelease?.build { t += " (\(build))" }
             if let d = pendingRelease?.release_date { t += " · \(d)" }
             statusTitle.stringValue = t
             statusNotes.isHidden = false

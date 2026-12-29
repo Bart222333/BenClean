@@ -3,6 +3,8 @@ import AppKit
 /// 垃圾清理页：扫描系统缓存/日志/本机废纸篓/Xcode 垃圾/安装包，勾选后分级清理。
 /// 安装包默认移入废纸篓留后悔药；Xcode 高危项（Archives / 模拟器设备整机）默认不勾选且标橙色警示。
 final class JunkViewController: NSViewController {
+    var onIgnoreListChanged: (() -> Void)?
+
     private enum TableRow {
         case header(JunkGroup)
         case item(JunkItem, JunkGroup)
@@ -196,8 +198,15 @@ final class JunkViewController: NSViewController {
             if !self.isScanning && !self.isCleaning {
                 self.startScan()
             }
+            self.onIgnoreListChanged?()
         }
         presentAsSheet(sheet)
+    }
+
+    /// 供其他页面（如卸载页右键加入忽略）变更规则后同步本页计数与当前列表
+    func syncAfterExternalIgnoreChange() {
+        guard isViewLoaded else { return }
+        removeIgnoredItemsFromCurrentList()
     }
 
     private func removeIgnoredItemsFromCurrentList() {
@@ -217,8 +226,11 @@ final class JunkViewController: NSViewController {
 
     @objc private func ignoreExactPathMenuClicked(_ sender: NSMenuItem) {
         guard let item = sender.representedObject as? JunkItem else { return }
-        IgnoreListStore.shared.addRule(.init(kind: .exactPath, value: item.url.standardizedFileURL.path))
+        let stdPath = item.url.standardizedFileURL.path
+        guard !IgnoreListStore.isOverlyBroadPath(stdPath) else { return }
+        IgnoreListStore.shared.addRule(.init(kind: .exactPath, value: stdPath))
         removeIgnoredItemsFromCurrentList()
+        onIgnoreListChanged?()
     }
 
     @objc private func ignorePrefixMenuClicked(_ sender: NSMenuItem) {
@@ -235,11 +247,13 @@ final class JunkViewController: NSViewController {
         alert.accessoryView = field
         alert.addButton(withTitle: "加入忽略")
         alert.addButton(withTitle: "取消")
+        alert.window.initialFirstResponder = field
         if alert.runModal() == .alertFirstButtonReturn {
             let prefix = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !prefix.isEmpty {
                 IgnoreListStore.shared.addRule(.init(kind: .namePrefix, value: prefix))
                 removeIgnoredItemsFromCurrentList()
+                onIgnoreListChanged?()
             }
         }
     }

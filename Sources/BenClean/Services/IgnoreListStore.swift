@@ -81,6 +81,36 @@ final class IgnoreListStore {
         return builtInAutomationPrefixes.contains { lower.hasPrefix($0) }
     }
 
+    /// 判断路径是否为过宽的系统或用户根目录（禁止加入 exactPath 白名单导致扫描大面积失效）
+    static func isOverlyBroadPath(_ rawPath: String) -> Bool {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        let std = URL(fileURLWithPath: trimmed).standardizedFileURL.path.lowercased()
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).standardizedFileURL.path.lowercased()
+        let homeLibrary = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent("Library", isDirectory: true).standardizedFileURL.path.lowercased()
+        let homeApps = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent("Applications", isDirectory: true).standardizedFileURL.path.lowercased()
+
+        let blocked: Set<String> = [
+            "/",
+            "/users",
+            home,
+            "/applications",
+            homeApps,
+            "/system",
+            "/library",
+            homeLibrary,
+            "/volumes",
+            "/private",
+            "/var",
+            "/private/var",
+            "/tmp",
+            "/private/tmp"
+        ]
+        return blocked.contains(std)
+    }
+
     /// 判断给定 URL 是否应被忽略（内置自动化保护 + 用户自定义规则）
     func shouldIgnore(url: URL) -> Bool {
         let stdPath = url.standardizedFileURL.path

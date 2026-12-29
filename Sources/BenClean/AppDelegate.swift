@@ -31,7 +31,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showNewVersionAlert(_ release: UpdateChecker.AppRelease) {
         let alert = NSAlert()
-        alert.messageText = "发现新版本 BenClean \(release.version) (\(release.build ?? 0))"
+        if let build = release.build {
+            alert.messageText = "发现新版本 BenClean \(release.version) (\(build))"
+        } else {
+            alert.messageText = "发现新版本 BenClean \(release.version)"
+        }
         var msg = release.notes ?? ""
         if let d = release.release_date { msg += "\n发布日期：\(d)" }
         alert.informativeText = msg
@@ -62,6 +66,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    @objc private func checkForUpdatesFromMenu() {
+        mainWindowController?.showWindow(nil)
+        mainWindowController?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        mainWindowController?.openSoftwareUpdateAndCheck()
+    }
+
     private func setupMainMenu() {
         let mainMenu = NSMenu()
 
@@ -73,6 +84,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: "关于 BenClean",
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
+        let checkUpdateItem = NSMenuItem(title: "检查更新…",
+                                         action: #selector(checkForUpdatesFromMenu),
+                                         keyEquivalent: "")
+        checkUpdateItem.target = self
+        appMenu.addItem(checkUpdateItem)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏 BenClean",
                         action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
