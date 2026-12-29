@@ -11,6 +11,57 @@ enum Theme {
 
     static let windowTitle = "BenClean"
 
+    // MARK: - FlClash 4-Level Neutral Surfaces & Corner Scale
+    static let surfacePage = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 17/255, green: 17/255, blue: 19/255, alpha: 1)
+            : NSColor(srgbRed: 239/255, green: 239/255, blue: 241/255, alpha: 1)
+    }
+    static let surfaceCard = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 31/255, green: 31/255, blue: 35/255, alpha: 1)
+            : NSColor(srgbRed: 250/255, green: 250/255, blue: 252/255, alpha: 1)
+    }
+    static let surfaceBlock = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 43/255, green: 43/255, blue: 48/255, alpha: 1)
+            : NSColor(srgbRed: 239/255, green: 239/255, blue: 241/255, alpha: 1)
+    }
+    static let dividerColor = NSColor.labelColor.withAlphaComponent(0.14)
+
+    static let cornerSM: CGFloat = 8
+    static let cornerMD: CGFloat = 16
+    static let cornerLG: CGFloat = 20
+
+    static var prefersReducedMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    /// 原生 Liquid Glass 浮层容器（macOS 26+ 使用 NSGlassEffectView，低版本回退 NSVisualEffectView 柔光玻璃）。
+    /// 仅用于悬浮操作胶囊与顶栏按钮容器，绝不用于扫描结果列表行。
+    static func makeGlassCapsule(cornerRadius: CGFloat = 22, tint: NSColor? = nil) -> NSView {
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = cornerRadius
+            if let tint {
+                glass.tintColor = tint
+            }
+            return glass
+        } else {
+            let vfx = NSVisualEffectView()
+            vfx.material = .hudWindow
+            vfx.blendingMode = .withinWindow
+            vfx.state = .active
+            vfx.wantsLayer = true
+            vfx.layer?.cornerRadius = cornerRadius
+            vfx.layer?.cornerCurve = .continuous
+            vfx.layer?.borderWidth = 0.8
+            vfx.layer?.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+            return vfx
+        }
+    }
+
+
     static func primaryButton(_ title: String, target: AnyObject?, action: Selector?) -> NSButton {
         let b = NSButton(title: title, target: target, action: action)
         b.bezelStyle = .rounded

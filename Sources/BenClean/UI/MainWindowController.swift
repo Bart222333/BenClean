@@ -12,7 +12,8 @@ private final class SidebarItemView: NSView {
         self.index = index
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 7
+        layer?.cornerRadius = Theme.cornerSM
+        layer?.cornerCurve = .continuous
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
@@ -89,11 +90,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     convenience init() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 980, height: 620),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = Theme.windowTitle
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 820, height: 520)
         window.setFrameAutosaveName("BenCleanMainWindow")
         window.center()
@@ -159,7 +162,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             sidebarBG.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             sidebarBG.widthAnchor.constraint(equalToConstant: 200),
 
-            header.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+            header.topAnchor.constraint(equalTo: content.topAnchor, constant: 38),
             header.leadingAnchor.constraint(equalTo: sidebarBG.leadingAnchor, constant: 18),
 
             itemClean.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 18),

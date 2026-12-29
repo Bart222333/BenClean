@@ -79,6 +79,7 @@ final class LeftoverFinder {
                 for e in entries {
                     let rawName = e.lastPathComponent
                     if Self.isProtectedSystemEntry(rawName, selfBundleID: selfID) { continue }
+                    if IgnoreListStore.shared.shouldIgnore(url: e) { continue }
 
                     let nameLC = rawName.lowercased()
                     var highConfidence = false
@@ -126,6 +127,7 @@ final class LeftoverFinder {
         // 严禁触碰任何 Apple 官方命名空间（含 group.com.apple.* 或 <TeamID>.com.apple.*）
         if lower.hasPrefix("com.apple.") || lower.contains(".com.apple.") { return true }
         if lower == "benclean" || noExt == selfBundleID || lower.hasPrefix(selfBundleID + ".") { return true }
+        if IgnoreListStore.isBuiltInProtectedName(rawName) { return true }
         if protectedExactNames.contains(lower) || protectedExactNames.contains(noExt) { return true }
         return false
     }

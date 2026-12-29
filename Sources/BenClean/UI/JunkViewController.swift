@@ -21,6 +21,7 @@ final class JunkViewController: NSViewController {
     // UI
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
+    private let ignoreListButton = NSButton()
     private let rescanButton = NSButton()
     private let cleanButton = NSButton()
     private let selectionLabel = NSTextField(labelWithString: "")
@@ -40,12 +41,24 @@ final class JunkViewController: NSViewController {
         subtitle.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(subtitle)
 
+        // ===== 顶栏操作玻璃胶囊 =====
+        let topActionsCapsule = Theme.makeGlassCapsule(cornerRadius: 18)
+        topActionsCapsule.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(topActionsCapsule)
+
+        ignoreListButton.translatesAutoresizingMaskIntoConstraints = false
+        ignoreListButton.bezelStyle = .rounded
+        ignoreListButton.target = self
+        ignoreListButton.action = #selector(ignoreListClicked)
+        topActionsCapsule.addSubview(ignoreListButton)
+        updateIgnoreListButtonTitle()
+
         rescanButton.translatesAutoresizingMaskIntoConstraints = false
         rescanButton.title = "重新扫描"
         rescanButton.bezelStyle = .rounded
         rescanButton.target = self
         rescanButton.action = #selector(rescanClicked)
-        root.addSubview(rescanButton)
+        topActionsCapsule.addSubview(rescanButton)
 
         statusProgress.translatesAutoresizingMaskIntoConstraints = false
         statusProgress.style = .bar
@@ -60,14 +73,17 @@ final class JunkViewController: NSViewController {
         statusLabel.isHidden = true
         root.addSubview(statusLabel)
 
-        // ===== 结果表格 =====
+        // ===== 结果表格（保持干净纯色行，内容从底部玻璃操作胶囊下方滚过） =====
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
         scrollView.borderType = .lineBorder
         scrollView.wantsLayer = true
-        scrollView.layer?.cornerRadius = 8
+        scrollView.layer?.cornerRadius = Theme.cornerMD
+        scrollView.layer?.cornerCurve = .continuous
         scrollView.layer?.borderWidth = 0
         scrollView.drawsBackground = true
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 78, right: 0)
 
         tableView.headerView = nil
         tableView.rowSizeStyle = .custom
@@ -80,14 +96,21 @@ final class JunkViewController: NSViewController {
         tableView.dataSource = self
         tableView.delegate = self
         tableView.target = self
+        let contextMenu = NSMenu()
+        contextMenu.delegate = self
+        tableView.menu = contextMenu
         scrollView.documentView = tableView
         root.addSubview(scrollView)
 
-        // ===== 底栏 =====
+        // ===== 底部悬浮 Liquid Glass 操作胶囊 =====
+        let footerGlass = Theme.makeGlassCapsule(cornerRadius: 24)
+        footerGlass.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(footerGlass)
+
         selectionLabel.translatesAutoresizingMaskIntoConstraints = false
-        selectionLabel.font = NSFont.systemFont(ofSize: 12)
-        selectionLabel.textColor = .secondaryLabelColor
-        root.addSubview(selectionLabel)
+        selectionLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        selectionLabel.textColor = .labelColor
+        footerGlass.addSubview(selectionLabel)
 
         cleanButton.translatesAutoresizingMaskIntoConstraints = false
         cleanButton.title = "开始清理"
@@ -99,18 +122,25 @@ final class JunkViewController: NSViewController {
         cleanButton.target = self
         cleanButton.action = #selector(cleanClicked)
         cleanButton.isEnabled = false
-        root.addSubview(cleanButton)
+        footerGlass.addSubview(cleanButton)
 
         scrollTopConstraint = scrollView.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 14)
         NSLayoutConstraint.activate([
-            title.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
+            title.topAnchor.constraint(equalTo: root.topAnchor, constant: 28),
             title.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
-            rescanButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            rescanButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+
+            topActionsCapsule.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            topActionsCapsule.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+            ignoreListButton.leadingAnchor.constraint(equalTo: topActionsCapsule.leadingAnchor, constant: 8),
+            ignoreListButton.topAnchor.constraint(equalTo: topActionsCapsule.topAnchor, constant: 5),
+            ignoreListButton.bottomAnchor.constraint(equalTo: topActionsCapsule.bottomAnchor, constant: -5),
+            rescanButton.leadingAnchor.constraint(equalTo: ignoreListButton.trailingAnchor, constant: 6),
+            rescanButton.trailingAnchor.constraint(equalTo: topActionsCapsule.trailingAnchor, constant: -8),
+            rescanButton.centerYAnchor.constraint(equalTo: ignoreListButton.centerYAnchor),
 
             subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 4),
             subtitle.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
-            subtitle.trailingAnchor.constraint(lessThanOrEqualTo: rescanButton.leadingAnchor, constant: -12),
+            subtitle.trailingAnchor.constraint(lessThanOrEqualTo: topActionsCapsule.leadingAnchor, constant: -12),
 
             statusProgress.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 10),
             statusProgress.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
@@ -122,14 +152,20 @@ final class JunkViewController: NSViewController {
             scrollTopConstraint,
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            scrollView.bottomAnchor.constraint(equalTo: selectionLabel.topAnchor, constant: -12),
+            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
 
-            selectionLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            footerGlass.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 32),
+            footerGlass.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -32),
+            footerGlass.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -24),
+            footerGlass.heightAnchor.constraint(equalToConstant: 52),
+
+            selectionLabel.leadingAnchor.constraint(equalTo: footerGlass.leadingAnchor, constant: 18),
             selectionLabel.trailingAnchor.constraint(lessThanOrEqualTo: cleanButton.leadingAnchor, constant: -12),
-            selectionLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
-            cleanButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
-            cleanButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
-            cleanButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
+            selectionLabel.centerYAnchor.constraint(equalTo: footerGlass.centerYAnchor),
+
+            cleanButton.trailingAnchor.constraint(equalTo: footerGlass.trailingAnchor, constant: -12),
+            cleanButton.centerYAnchor.constraint(equalTo: footerGlass.centerYAnchor),
+            cleanButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 118)
         ])
 
         self.view = root
@@ -145,6 +181,67 @@ final class JunkViewController: NSViewController {
     @objc private func rescanClicked() {
         guard !isScanning, !isCleaning else { return }
         startScan()
+    }
+
+    private func updateIgnoreListButtonTitle() {
+        let n = IgnoreListStore.shared.userRules.count
+        ignoreListButton.title = n > 0 ? "忽略列表（\(n)）" : "忽略列表"
+    }
+
+    @objc private func ignoreListClicked() {
+        let sheet = IgnoreListSheetController()
+        sheet.onChanged = { [weak self] in
+            guard let self else { return }
+            self.updateIgnoreListButtonTitle()
+            if !self.isScanning && !self.isCleaning {
+                self.startScan()
+            }
+        }
+        presentAsSheet(sheet)
+    }
+
+    private func removeIgnoredItemsFromCurrentList() {
+        for g in groups {
+            g.items.removeAll { IgnoreListStore.shared.shouldIgnore(url: $0.url) }
+        }
+        rebuildRows()
+        tableView.reloadData()
+        updateFooter()
+        updateIgnoreListButtonTitle()
+    }
+
+    @objc private func revealInFinderMenuClicked(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @objc private func ignoreExactPathMenuClicked(_ sender: NSMenuItem) {
+        guard let item = sender.representedObject as? JunkItem else { return }
+        IgnoreListStore.shared.addRule(.init(kind: .exactPath, value: item.url.standardizedFileURL.path))
+        removeIgnoredItemsFromCurrentList()
+    }
+
+    @objc private func ignorePrefixMenuClicked(_ sender: NSMenuItem) {
+        guard let item = sender.representedObject as? JunkItem else { return }
+        let rawName = item.url.lastPathComponent
+        let stem = (rawName as NSString).deletingPathExtension
+        let suggested = stem.isEmpty ? rawName : stem
+
+        let alert = NSAlert()
+        alert.messageText = "按前缀忽略同类项目"
+        alert.informativeText = "命中该前缀（不区分大小写）的文件或目录将在垃圾清理与残留扫描中自动跳过："
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.stringValue = suggested
+        alert.accessoryView = field
+        alert.addButton(withTitle: "加入忽略")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            let prefix = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prefix.isEmpty {
+                IgnoreListStore.shared.addRule(.init(kind: .namePrefix, value: prefix))
+                removeIgnoredItemsFromCurrentList()
+            }
+        }
     }
 
     private func setStatusVisible(_ visible: Bool) {
@@ -469,5 +566,32 @@ extension JunkViewController: NSTableViewDataSource, NSTableViewDelegate {
 
         NSLayoutConstraint.activate(constraints)
         return cell
+    }
+}
+
+// ===== 右键上下文菜单 =====
+
+extension JunkViewController: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = tableView.clickedRow
+        guard row >= 0, row < rows.count, case let .item(item, _) = rows[row] else { return }
+
+        let reveal = NSMenuItem(title: "在访达中显示", action: #selector(revealInFinderMenuClicked(_:)), keyEquivalent: "")
+        reveal.target = self
+        reveal.representedObject = item.url
+        menu.addItem(reveal)
+
+        menu.addItem(.separator())
+
+        let ignorePath = NSMenuItem(title: "忽略此项（永不清理）", action: #selector(ignoreExactPathMenuClicked(_:)), keyEquivalent: "")
+        ignorePath.target = self
+        ignorePath.representedObject = item
+        menu.addItem(ignorePath)
+
+        let ignorePrefix = NSMenuItem(title: "按前缀忽略同类项目…", action: #selector(ignorePrefixMenuClicked(_:)), keyEquivalent: "")
+        ignorePrefix.target = self
+        ignorePrefix.representedObject = item
+        menu.addItem(ignorePrefix)
     }
 }

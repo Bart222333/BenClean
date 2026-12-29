@@ -96,6 +96,7 @@ final class JunkScanner {
             if isCancelled { break }
             let name = e.lastPathComponent
             if Self.metadataSkipNames.contains(name) || skipNames.contains(name) { continue }
+            if IgnoreListStore.shared.shouldIgnore(url: e) { continue }
             if let f = suffixFilter, !f(name) { continue }
             let isDir = (try? e.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
             let size = SizeUtil.sizeOf(e)
@@ -153,6 +154,7 @@ final class JunkScanner {
                 if isCancelled { break }
                 let rawName = e.lastPathComponent
                 if Self.metadataSkipNames.contains(rawName) { continue }
+                if IgnoreListStore.shared.shouldIgnore(url: e) { continue }
                 // 注意不可对符号链接调 resolvingSymlinksInPath，否则会追踪到废纸篓外的原目标
                 let std = e.standardizedFileURL.path
                 if seen.contains(std) { continue }
@@ -253,6 +255,7 @@ final class JunkScanner {
         var seenPaths = Set<String>()
         for c in candidates {
             if isCancelled { break }
+            if IgnoreListStore.shared.shouldIgnore(url: c.url) { continue }
             let std = c.url.standardizedFileURL.path
             guard fm.fileExists(atPath: c.url.path), !seenPaths.contains(std) else { continue }
             // 容器目录若已经为空（无非元数据子文件），不列入垃圾列表，避免清理后重扫反复出现 0 KB 空壳

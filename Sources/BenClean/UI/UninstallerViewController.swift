@@ -6,7 +6,8 @@ enum RowTextColors {
     /// 选中 → 绿底白字；取消 → 恢复常规层级色
     static func apply(_ cell: NSView, selected: Bool) {
         cell.wantsLayer = true
-        cell.layer?.cornerRadius = 7
+        cell.layer?.cornerRadius = Theme.cornerSM
+        cell.layer?.cornerCurve = .continuous
         cell.layer?.backgroundColor = selected ? Theme.accent.cgColor : NSColor.clear.cgColor
         for sv in cell.subviews {
             guard let tf = sv as? NSTextField else { continue }
@@ -107,7 +108,8 @@ final class UninstallerViewController: NSViewController {
         appsScroll.hasVerticalScroller = true
         appsScroll.borderType = .lineBorder
         appsScroll.wantsLayer = true
-        appsScroll.layer?.cornerRadius = 8
+        appsScroll.layer?.cornerRadius = Theme.cornerMD
+        appsScroll.layer?.cornerCurve = .continuous
         appsTable.headerView = nil
         appsTable.rowSizeStyle = .custom
         appsTable.usesAlternatingRowBackgroundColors = false
@@ -123,7 +125,7 @@ final class UninstallerViewController: NSViewController {
 
         appsScrollTop = appsScroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 10)
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: left.topAnchor, constant: 14),
+            searchField.topAnchor.constraint(equalTo: left.topAnchor, constant: 28),
             searchField.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 14),
             searchField.trailingAnchor.constraint(equalTo: refreshButton.leadingAnchor, constant: -8),
             refreshButton.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
@@ -185,8 +187,11 @@ final class UninstallerViewController: NSViewController {
         leftoverScroll.translatesAutoresizingMaskIntoConstraints = false
         leftoverScroll.hasVerticalScroller = true
         leftoverScroll.borderType = .lineBorder
+        leftoverScroll.automaticallyAdjustsContentInsets = false
+        leftoverScroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 78, right: 0)
         leftoverScroll.wantsLayer = true
-        leftoverScroll.layer?.cornerRadius = 8
+        leftoverScroll.layer?.cornerRadius = Theme.cornerMD
+        leftoverScroll.layer?.cornerCurve = .continuous
         leftoverTable.headerView = nil
         leftoverTable.rowSizeStyle = .custom
         leftoverTable.selectionHighlightStyle = .none
@@ -220,11 +225,15 @@ final class UninstallerViewController: NSViewController {
         ])
         detailView.addSubview(leftoverBusy)
 
+        // 底部悬浮液态玻璃胶囊（承载提示与卸载按钮，残留文件列表保持 100% 实底高对比）
+        let bottomGlass = Theme.makeGlassCapsule(cornerRadius: 24)
+        detailView.addSubview(bottomGlass)
+
         uninstallHint.translatesAutoresizingMaskIntoConstraints = false
         uninstallHint.font = NSFont.systemFont(ofSize: 11.5)
-        uninstallHint.textColor = .tertiaryLabelColor
+        uninstallHint.textColor = .secondaryLabelColor
         uninstallHint.lineBreakMode = .byTruncatingTail
-        detailView.addSubview(uninstallHint)
+        bottomGlass.addSubview(uninstallHint)
 
         uninstallButton.translatesAutoresizingMaskIntoConstraints = false
         uninstallButton.title = "卸载"
@@ -236,10 +245,10 @@ final class UninstallerViewController: NSViewController {
         uninstallButton.target = self
         uninstallButton.action = #selector(uninstallClicked)
         uninstallButton.isEnabled = false
-        detailView.addSubview(uninstallButton)
+        bottomGlass.addSubview(uninstallButton)
 
         NSLayoutConstraint.activate([
-            detailIcon.topAnchor.constraint(equalTo: detailView.topAnchor, constant: 16),
+            detailIcon.topAnchor.constraint(equalTo: detailView.topAnchor, constant: 28),
             detailIcon.leadingAnchor.constraint(equalTo: detailView.leadingAnchor, constant: 16),
             detailIcon.widthAnchor.constraint(equalToConstant: 44),
             detailIcon.heightAnchor.constraint(equalToConstant: 44),
@@ -265,19 +274,24 @@ final class UninstallerViewController: NSViewController {
             leftoverScroll.topAnchor.constraint(equalTo: leftoverTitle.bottomAnchor, constant: 10),
             leftoverScroll.leadingAnchor.constraint(equalTo: detailView.leadingAnchor, constant: 16),
             leftoverScroll.trailingAnchor.constraint(equalTo: detailView.trailingAnchor, constant: -16),
-            leftoverScroll.bottomAnchor.constraint(equalTo: uninstallHint.topAnchor, constant: -10),
+            leftoverScroll.bottomAnchor.constraint(equalTo: detailView.bottomAnchor, constant: -14),
 
             leftoverBusy.topAnchor.constraint(equalTo: leftoverScroll.topAnchor),
             leftoverBusy.bottomAnchor.constraint(equalTo: leftoverScroll.bottomAnchor),
             leftoverBusy.leadingAnchor.constraint(equalTo: leftoverScroll.leadingAnchor),
             leftoverBusy.trailingAnchor.constraint(equalTo: leftoverScroll.trailingAnchor),
 
-            uninstallHint.leadingAnchor.constraint(equalTo: detailView.leadingAnchor, constant: 16),
-            uninstallHint.bottomAnchor.constraint(equalTo: detailView.bottomAnchor, constant: -16),
+            bottomGlass.leadingAnchor.constraint(equalTo: detailView.leadingAnchor, constant: 22),
+            bottomGlass.trailingAnchor.constraint(equalTo: detailView.trailingAnchor, constant: -22),
+            bottomGlass.bottomAnchor.constraint(equalTo: detailView.bottomAnchor, constant: -20),
+            bottomGlass.heightAnchor.constraint(equalToConstant: 52),
+
+            uninstallHint.leadingAnchor.constraint(equalTo: bottomGlass.leadingAnchor, constant: 16),
+            uninstallHint.centerYAnchor.constraint(equalTo: bottomGlass.centerYAnchor),
             uninstallHint.trailingAnchor.constraint(lessThanOrEqualTo: uninstallButton.leadingAnchor, constant: -10),
-            uninstallButton.trailingAnchor.constraint(equalTo: detailView.trailingAnchor, constant: -16),
-            uninstallButton.bottomAnchor.constraint(equalTo: detailView.bottomAnchor, constant: -12),
-            uninstallButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 110)
+            uninstallButton.trailingAnchor.constraint(equalTo: bottomGlass.trailingAnchor, constant: -10),
+            uninstallButton.centerYAnchor.constraint(equalTo: bottomGlass.centerYAnchor),
+            uninstallButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 100)
         ])
 
         self.view = root
